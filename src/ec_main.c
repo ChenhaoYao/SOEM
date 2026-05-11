@@ -22,7 +22,7 @@
 #define EC_LOCALDELAY 200
 
 /** record for ethercat eeprom communications */
-OSAL_PACKED_BEGIN
+OSAL_PACKED_BEGIN // 以防编译器优化导致字节不对齐，从而导致通信错误
 typedef struct OSAL_PACKED
 {
    uint16 comm;
@@ -210,34 +210,48 @@ static void ecx_mbxemergencyerror(ecx_contextt *context, uint16 Slave, uint16 Er
    ecx_pusherror(context, &Ec);
 }
 
-/** Initialise lib in single NIC mode
- * @param[in]  context context struct
- * @param[in] ifname   Dev name, f.e. "eth0"
- * @return >0 if OK
+/** 
+ * 初始化 SOEM 库（单网卡模式）
+ * 功能：
+ * - 初始化邮箱池（mailbox pool）
+ * - 设置网络接口（NIC）
+ * 
+ * @param[in]  context 上下文结构体指针
+ * @param[in] ifname   网络接口名称，例如 "eth0"
+ * @return >0 表示成功，<=0 表示失败
  */
 int ecx_init(ecx_contextt *context, const char *ifname)
 {
-   ecx_initmbxpool(context);
-   return ecx_setupnic(&context->port, ifname, FALSE);
+   ecx_initmbxpool(context);  // 初始化邮箱池
+   return ecx_setupnic(&context->port, ifname, FALSE); // 设置网络接口，非冗余模式
 }
 
-/** Initialise lib in redundant NIC mode
- * @param[in]  context  context struct
- * @param[in]  redport  pointer to redport, redundant port data
- * @param[in]  ifname   Primary Dev name, f.e. "eth0"
- * @param[in]  if2name  Secondary Dev name, f.e. "eth1"
- * @return >0 if OK
+/** 
+ * 初始化 SOEM 库（冗余网卡模式）
+ * 功能：
+ * - 初始化邮箱池
+ * - 设置主网络接口
+ * - 设置备用网络接口
+ * - 准备冗余操作所需的广播帧
+ * 
+ * 冗余模式用于提高可靠性，当主网卡故障时自动切换到备用网卡
+ * 
+ * @param[in]  context  上下文结构体指针
+ * @param[in]  redport  指向冗余端口数据的指针
+ * @param[in]  ifname   主网络接口名称，例如 "eth0"
+ * @param[in]  if2name  备用网络接口名称，例如 "eth1"
+ * @return >0 表示成功，<=0 表示失败
  */
 int ecx_init_redundant(ecx_contextt *context, ecx_redportt *redport, const char *ifname, char *if2name)
 {
    int rval, zbuf;
    ec_etherheadert *ehp;
 
-   ecx_initmbxpool(context);
-   context->port.redport = redport;
-   ecx_setupnic(&context->port, ifname, FALSE);
-   rval = ecx_setupnic(&context->port, if2name, TRUE);
-   /* prepare "dummy" BRD tx frame for redundant operation */
+   ecx_initmbxpool(context);              // 初始化邮箱池
+   context->port.redport = redport;      // 设置冗余端口
+   ecx_setupnic(&context->port, ifname, FALSE); // 设置主网络接口
+   rval = ecx_setupnic(&context->port, if2name, TRUE); // 设置备用网络接口
+   /* 为冗余操作准备 "dummy" BRD 发送帧 */
    ehp = (ec_etherheadert *)&(context->port.txbuf2);
    ehp->sa1 = oshw_htons(secMAC[0]);
    zbuf = 0;
@@ -247,21 +261,29 @@ int ecx_init_redundant(ecx_contextt *context, ecx_redportt *redport, const char 
    return rval;
 }
 
-/** Close lib.
- * @param[in]  context   context struct
+/** 
+ * 关闭 SOEM 库，释放资源
+ * 功能：
+ * - 销毁所有组的邮箱队列互斥锁
+ * - 销毁邮箱池互斥锁
+ * - 关闭网络接口
+ * 
+ * 注意：这些互斥锁是在 ecx_config_init() 中创建的，必须在关闭套接字之前销毁
+ * 
+ * @param[in]  context 上下文结构体指针
  */
 void ecx_close(ecx_contextt *context)
 {
-   /* These mutexes are created in ecx_config_init() and should be destroyed before closing the socket */
-   for (int lp = 0; lp < EC_MAXGROUP; lp++)
+   /* 这些互斥锁是在 ecx_config_init() 中创建的，应该在关闭套接字之前销毁 */
+   for (int lp = 0; lp < EC_MAXGROUP; lp++) // 遍历所有组
    {
       ec_mbxqueuet *mbxqueue = &(context->grouplist[lp].mbxtxqueue);
       if (mbxqueue->mbxmutex)
-         osal_mutex_destroy(mbxqueue->mbxmutex);
+         osal_mutex_destroy(mbxqueue->mbxmutex); // 销毁互斥锁
    }
 
-   osal_mutex_destroy(context->mbxpool.mbxmutex);
-   ecx_closenic(&context->port);
+   osal_mutex_destroy(context->mbxpool.mbxmutex); // 销毁邮箱池互斥锁
+   ecx_closenic(&context->port); // 关闭网络接口
 }
 
 /**
@@ -1016,11 +1038,17 @@ int ecx_readstate(ecx_contextt *context)
    return lowest;
 }
 
-/** Write slave state, if slave = 0 then write to all slaves.
- * The function does not check if the actual state is changed.
- * @param[in]  context context struct
- * @param[in] slave    Slave number, 0 master
- * @return Workcounter or EC_NOFRAME
+/** 
+ * 写入从站状态
+ * 功能：
+ * - 将目标状态写入从站的 AL 控制寄存器
+ * - 从站 0 是一个虚拟从站，用于广播到所有从站
+ * 
+ * 注意：此函数不检查实际状态是否已改变
+ * 
+ * @param[in]  context 上下文结构体指针
+ * @param[in] slave    从站编号，0 表示主站（广播到所有从站）
+ * @return 工作计数器或 EC_NOFRAME
  */
 int ecx_writestate(ecx_contextt *context, uint16 slave)
 {
@@ -1043,19 +1071,21 @@ int ecx_writestate(ecx_contextt *context, uint16 slave)
    return ret;
 }
 
-/** Check actual slave state.
- * This is a blocking function.
- * To refresh the state of all slaves ecx_readstate() should be called
- * @warning If this is used for slave 0 (=all slaves), the state of all slaves is read by an bitwise OR operation.
- * The returned value is also the bitwise OR state of all slaves.
- * This has some implications for the BOOT state. The Boot state representation collides with INIT | PRE_OP so this
- * function cannot be used for slave = 0 and reqstate = EC_STATE_BOOT and also, if the returned state is BOOT, some
- * slaves might actually be in INIT and PRE_OP and not in BOOT.
- * @param[in] context     context struct
- * @param[in] slave       Slave number, 0 all slaves (only the "slavelist[0].state" is refreshed)
- * @param[in] reqstate    Requested state
- * @param[in] timeout     Timeout value in us
- * @return Requested state, or found state after timeout.
+/**
+ * 阻塞等待从站进入指定状态 (INIT/PRE-OP/SAFE-OP/OP/BOOT)。
+ *
+ * 做法：每 1ms 轮询一次 AL Status 寄存器 (0x0130)，直到状态匹配或超时。
+ *
+ * 限制：
+ * - slave=0 表示所有从站，用 BRD 广播读，返回值是所有从站状态的按位或；
+ *   因此不能用 slave=0 + reqstate=BOOT (BOOT 与 INIT|PRE_OP 位冲突)。
+ * - 本函数只查一个目标，要刷新整张 slavelist 用 ecx_readstate()。
+ *
+ * @param context  上下文
+ * @param slave    从站号，0=所有从站 (广播)
+ * @param reqstate 期望状态
+ * @param timeout  超时 (微秒)
+ * @return 实际读到的状态 (成功时 == reqstate；超时则是当时实际状态)
  */
 uint16 ecx_statecheck(ecx_contextt *context, uint16 slave, uint16 reqstate, int timeout)
 {
@@ -1063,6 +1093,7 @@ uint16 ecx_statecheck(ecx_contextt *context, uint16 slave, uint16 reqstate, int 
    ec_alstatust slstat;
    osal_timert timer;
 
+   /* 越界保护 */
    if (slave > context->slavecount)
    {
       return 0;
@@ -1073,24 +1104,27 @@ uint16 ecx_statecheck(ecx_contextt *context, uint16 slave, uint16 reqstate, int 
    {
       if (slave < 1)
       {
+         /* slave=0：广播读 AL Status，rval 是总线上所有从站状态的按位或 */
          rval = 0;
          ecx_BRD(&context->port, 0, ECT_REG_ALSTAT, sizeof(rval), &rval, EC_TIMEOUTRET);
          rval = etohs(rval);
       }
       else
       {
+         /* 单个从站：用配置地址做点对点读 (FPRD)，同时取回错误码 */
          slstat.alstatus = 0;
          slstat.alstatuscode = 0;
          ecx_FPRD(&context->port, configadr, ECT_REG_ALSTAT, sizeof(slstat), &slstat, EC_TIMEOUTRET);
          rval = etohs(slstat.alstatus);
          context->slavelist[slave].ALstatuscode = etohs(slstat.alstatuscode);
       }
-      state = rval & 0x000f; /* read slave status */
+      state = rval & 0x000f; /* AL Status 低 4 位才是状态值，高位是错误标志 */
       if (state != reqstate)
       {
-         osal_usleep(1000);
+         osal_usleep(1000); /* 还没到，歇 1ms 再轮询 */
       }
    } while ((state != reqstate) && (osal_timer_is_expired(&timer) == FALSE));
+   /* 保存最终读到的完整 AL Status (含错误标志位) */
    context->slavelist[slave].state = rval;
 
    return state;
@@ -2395,23 +2429,24 @@ static void ecx_clearindex(ecx_contextt *context)
    context->idxstack.pulled = 0;
 }
 
-/** Transmit processdata to slaves.
- *
- * Uses LRW, or LRD/LWR if LRW is not allowed (blockLRW).
- *
- * In overlap mode, outputs are sent in the outgoing frame and inputs
- * will replace outputs in the incoming frame.
- *
- * In non-overlap mode, outputs are followed by extra space for inputs
- * in the incoming frame.
- *
- * The inputs are gathered with the receive processdata function.
- * In contrast to the base LRW function this function is non-blocking.
- * If the processdata does not fit in one datagram, multiple are used.
- * In order to recombine the slave response, a stack is used.
- * @param[in]  context        context struct
- * @param[in]  group          group number
- * @return >0 if processdata is transmitted.
+/** 
+ * 发送过程数据到从站（按组）
+ * 功能：
+ * - 将输出数据发送给指定组的所有从站
+ * - 如果过程数据无法放入一个数据报，则使用多个数据报
+ * - 使用栈来重组从站的响应
+ * - 支持分布式时钟（DC）同步
+ * 
+ * 数据传输策略：
+ * - 如果 LRW（逻辑读写）被阻塞，则使用 LRD（逻辑读）和 LWR（逻辑写）分别处理输入和输出
+ * - 如果 LRW 可用，则使用 LRW 同时读写
+ * - 支持分段传输（segment transfer）以处理大块数据
+ * 
+ * 在重叠模式下，输出数据在发送帧中发送，输入数据将在接收帧中替换输出数据
+ * 
+ * @param[in]  context 上下文结构体指针
+ * @param[in]  group   组号
+ * @return >0 表示过程数据已传输
  */
 int ecx_send_processdata_group(ecx_contextt *context, uint8 group)
 {
@@ -2589,14 +2624,25 @@ int ecx_send_processdata_group(ecx_contextt *context, uint8 group)
    return wkc;
 }
 
-/** Receive processdata from slaves.
- * Second part from ec_send_processdata().
- * Received datagrams are recombined with the processdata with help from the stack.
- * If a datagram contains input processdata it copies it to the processdata structure.
- * @param[in]  context        context struct
- * @param[in]  group          group number
- * @param[in]  timeout        Timeout in us.
- * @return Work counter.
+/** 
+ * 从从站接收过程数据（按组）
+ * 功能：
+ * - 这是 ecx_send_processdata() 的第二部分
+ * - 使用栈的帮助将接收到的数据报与过程数据重组
+ * - 如果数据报包含输入过程数据，则将其复制到过程数据结构中
+ * - 从数据报中提取分布式时钟（DC）时间
+ * 
+ * 工作流程：
+ * 1. 从栈中获取发送时保存的索引
+ * 2. 等待接收对应的数据帧
+ * 3. 根据命令类型（LRD/LRW/LWR）处理数据
+ * 4. 提取工作计数器（WKC）和 DC 时间
+ * 5. 将输入数据复制到过程数据缓冲区
+ * 
+ * @param[in]  context 上下文结构体指针
+ * @param[in]  group   组号
+ * @param[in]  timeout 超时时间（微秒）
+ * @return 工作计数器（Work Counter），如果超时返回 EC_NOFRAME
  */
 int ecx_receive_processdata_group(ecx_contextt *context, uint8 group, int timeout)
 {
@@ -2677,10 +2723,11 @@ int ecx_receive_processdata_group(ecx_contextt *context, uint8 group, int timeou
 }
 
 /**
- * Send processdata to slaves.
- * Group number is zero (default).
- * @param[in]  context        context struct
- * @return Work counter.
+ * 发送过程数据到从站
+ * 这是一个封装函数，将 group 参数默认设置为 0（默认组）
+ * 作用：简化 API 调用，用户不需要每次都指定 group 参数
+ * @param[in]  context        上下文结构体
+ * @return 工作计数器（Work Counter）
  */
 int ecx_send_processdata(ecx_contextt *context)
 {
@@ -2688,11 +2735,12 @@ int ecx_send_processdata(ecx_contextt *context)
 }
 
 /**
- * Receive processdata from slaves.
- * Group number is zero (default).
- * @param[in]  context        context struct
- * @param[in]  timeout        Timeout in us.
- * @return Work counter.
+ * 从从站接收过程数据
+ * 这是一个封装函数，将 group 参数默认设置为 0（默认组）
+ * 作用：简化 API 调用，用户不需要每次都指定 group 参数
+ * @param[in]  context        上下文结构体
+ * @param[in]  timeout        超时时间（微秒）
+ * @return 工作计数器（Work Counter）
  */
 int ecx_receive_processdata(ecx_contextt *context, int timeout)
 {

@@ -25,6 +25,7 @@ extern "C" {
    } while (0)
 #endif
 
+// 定义宏
 #ifndef OSAL_PACKED
 #define OSAL_PACKED_BEGIN
 #define OSAL_PACKED __attribute__((__packed__))
