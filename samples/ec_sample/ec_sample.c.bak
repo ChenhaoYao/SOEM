@@ -1,0 +1,974 @@
+/*
+ * 本软件采用 GPLv3 和商业许可证双重授权
+ * 有关完整的许可证信息，请参阅随软件分发的 LICENSE.md 文件
+ */
+
+#include <stdio.h>      // 标准输入输出库
+#include <stdlib.h>     // 标准库函数
+#include <string.h>     // 字符串处理库
+#include <inttypes.h>   // 整数类型格式化宏
+#include <unistd.h>     // dup2/fileno，用于把 stdout 同时输出到文件
+
+#include "soem/soem.h"  // SOEM (Simple Open EtherCAT Master) 主头文件
+
+/** 监控超时时间（微秒），用于从站状态监控 */
+#define EC_TIMEOUTMON 500
+
+/* ============================================================
+ * 电机控制参数 (基于 YH052 一体化关节模组的实际参数)
+ * 来源：YH052 七轴机械臂使用说明书 第 1.6/3.4 节
+ *   - 电机编码器分辨率: 19 位 (每电机轴转 = 2^19 = 524288 counts)
+ *   - 模组减速比 GEAR_RATIO: YH052-100 → 100, YH052-50 → 50
+ *   - 输出端每转 counts = 2^19 × GEAR_RATIO
+ * ============================================================ */
+/** 电机编码器位数 (固定 19 位，由手册 3.4 节给出) */
+#define ENC_BITS         19
+/** 减速比 (默认 100，根据 Slave 1 实际型号调整：YH052-100 用 100，YH052-50 用 50) */
+#define GEAR_RATIO       100
+/** 电机轴每转 counts = 2^19 = 524288 */
+#define COUNTS_PER_MOTOR_REV  ((int64_t)1 << ENC_BITS)
+/** 输出端 (关节) 每转 counts = 524288 × 减速比 */
+#define COUNTS_PER_OUTPUT_REV (COUNTS_PER_MOTOR_REV * GEAR_RATIO)
+/** 目标位移角度 (输出端，关节实际转角) */
+#define TARGET_DEG       30
+/** 输出端 30° 对应 counts: 524288 × 100 × 30/360 ≈ 4,369,066 */
+#define TARGET_COUNTS    ((int32_t)((COUNTS_PER_OUTPUT_REV * TARGET_DEG) / 360))
+
+/* === 工作模式 (PP: Profile Position, Mode=1) ===
+ * 说明：YH052 手册虽然宣称支持 CSP(8)，但实际测试中进 OP 约 2 秒后伺服
+ *       自动把 Mode 从 8 降级回 1，怀疑固件 CSP 不完整。改用 PP 模式。
+ *       手册 CANopen 规格明确写 "csp(暂不支持)"，印证此判断。 */
+#define OP_MODE_PP       1
+/** 控制周期 (微秒)：PP 模式对周期不敏感，用 4ms 兼顾 DC SYNC0 */
+#define CYCLE_TIME_US    4000
+/** DC SYNC0 周期 (纳秒) = 4ms (PP 模式不要求，但开启无害) */
+#define SYNC0_PERIOD_NS  4000000
+/** 预期运动时长 (秒)：30° 用 6 秒走完 */
+#define MOVE_DURATION_S  6
+
+/** Profile Velocity (counts/s)：30° 约 6 秒走完 */
+#define PROFILE_VEL      ((uint32_t)(TARGET_COUNTS / MOVE_DURATION_S))
+/** Profile Acceleration / Deceleration (counts/s²)：1 秒达到目标速度 */
+#define PROFILE_ACC      ((uint32_t)PROFILE_VEL)
+/** 每多少周期打印一次完整 PDO（250 周期 × 4ms = 1 秒） */
+#define LOG_DIV          250
+/** 控制哪个从站做演示运动（仅 Slave 1） */
+#define MOTION_SLAVE     1
+
+/** 双路日志：把 stdout 通过 tee 同时写到屏幕和当前目录 ec_sample_run.log
+ *  优点：无需修改任何 printf，所有输出自动同步到文件 */
+static void setup_dual_log(const char *path)
+{
+   char cmd[256];
+   snprintf(cmd, sizeof(cmd), "tee %s", path);
+   FILE *p = popen(cmd, "w");
+   if (p == NULL)
+   {
+      fprintf(stderr, "popen(tee) 失败，日志只输出到屏幕\n");
+      return;
+   }
+   /* 把 stdout 的底层 fd 替换为 tee 进程的输入管道 */
+   if (dup2(fileno(p), STDOUT_FILENO) < 0)
+   {
+      fprintf(stderr, "dup2 失败\n");
+      return;
+   }
+   /* 行缓冲，确保日志实时刷新到文件 */
+   setvbuf(stdout, NULL, _IOLBF, 0);
+   /* 不要 pclose(p)，会关闭管道导致 stdout 写失败 */
+}
+
+/* ================================================================
+ * 新 PDO 布局（1:1 复刻已验证成功的单片机配置）
+ *
+ * RxPDO (0x1600, 主站→伺服, 共 7 字节):
+ *   offset 0-1 : 0x6040 Control Word            (UINT16)
+ *   offset 2-5 : 0x607A Profile Target Position (INT32)
+ *   offset 6   : 0x6060 Mode of Operation       (INT8)
+ *
+ * TxPDO (0x1A00, 伺服→主站, 共 13 字节):
+ *   offset 0-1  : 0x6041 Status Word              (UINT16)
+ *   offset 2-5  : 0x6064 Actual Motor Position    (INT32)
+ *   offset 6-9  : 0x606C Actual Motor Velocity    (INT32)
+ *   offset 10-11: 0x603F Last Error Code          (UINT16)
+ *   offset 12   : 0x6061 Mode of Operation Display(INT8)
+ * ================================================================ */
+#define RXPDO_OFFSET_CW        0
+#define RXPDO_OFFSET_TARGET    2
+#define RXPDO_OFFSET_MODE      6
+#define RXPDO_SIZE             7
+
+#define TXPDO_OFFSET_SW        0
+#define TXPDO_OFFSET_POS       2
+#define TXPDO_OFFSET_VEL       6
+#define TXPDO_OFFSET_ERR       10
+#define TXPDO_OFFSET_MODEDISP  12
+#define TXPDO_SIZE             13
+
+/** 辅助：清零映射对象 :00，写入条目，再提交 :00 = count */
+static int pdo_map_set(ecx_contextt *ctx_, uint16 slave, uint16 idx,
+                       const uint32 *entries, uint8 count)
+{
+   uint8 zero = 0;
+   int wk;
+
+   /* 1) 解锁子索引列表 */
+   wk = ecx_SDOwrite(ctx_, slave, idx, 0x00, FALSE, sizeof(zero), &zero, EC_TIMEOUTRXM);
+   if (wk <= 0) return wk;
+
+   /* 2) 逐条写入映射项 */
+   for (uint8 i = 0; i < count; i++)
+   {
+      uint32 v = entries[i];
+      wk = ecx_SDOwrite(ctx_, slave, idx, (uint8)(i + 1), FALSE,
+                        sizeof(v), &v, EC_TIMEOUTRXM);
+      if (wk <= 0) return wk;
+   }
+
+   /* 3) 提交：:00 = count */
+   wk = ecx_SDOwrite(ctx_, slave, idx, 0x00, FALSE, sizeof(count), &count, EC_TIMEOUTRXM);
+   return wk;
+}
+
+/** 辅助：设置 SM 的 PDO 分配 (0x1C12 / 0x1C13 → 指向 0x1600 / 0x1A00) */
+static int sm_assign_set(ecx_contextt *ctx_, uint16 slave, uint16 sm_idx, uint16 pdo_idx)
+{
+   uint8  zero = 0;
+   uint8  one  = 1;
+   int wk;
+
+   wk = ecx_SDOwrite(ctx_, slave, sm_idx, 0x00, FALSE, sizeof(zero), &zero, EC_TIMEOUTRXM);
+   if (wk <= 0) return wk;
+   wk = ecx_SDOwrite(ctx_, slave, sm_idx, 0x01, FALSE, sizeof(pdo_idx), &pdo_idx, EC_TIMEOUTRXM);
+   if (wk <= 0) return wk;
+   wk = ecx_SDOwrite(ctx_, slave, sm_idx, 0x00, FALSE, sizeof(one), &one, EC_TIMEOUTRXM);
+   return wk;
+}
+
+/** PO2SOconfig 回调：完全重建 RxPDO / TxPDO 映射
+ *
+ * 调用时机：由 SOEM 在 ecx_config_map_group → ecx_map_coe_soe 内自动调用，
+ *           此时从站处于 PRE-OP 状态，可通过 SDO 修改对象字典。
+ *
+ * 策略：1:1 复刻已在单片机上验证可行的映射
+ *   - RxPDO 0x1600 = CW + Target Position + Mode of Operation
+ *   - TxPDO 0x1A00 = SW + Actual Pos + Actual Vel + Error + Mode Display
+ *   - SM2 (0x1C12) 指向 0x1600，SM3 (0x1C13) 指向 0x1A00
+ *
+ * 注意：本函数对所有从站都执行同样配置；若网络里有异构从站需要区分处理。
+ */
+static int my_po2so_config(ecx_contextt *context, uint16 slave)
+{
+   int wk;
+
+   printf(">>> [PO2SOconfig] Slave %d: 开始重建 PDO 映射\n", slave);
+
+   /* --- RxPDO 映射条目 (0x1600) --- */
+   uint32 rx_entries[] = {
+      0x60400010,   /* Control Word,           16 bit */
+      0x607A0020,   /* Target Position,        32 bit */
+      0x60600008,   /* Mode of Operation,       8 bit */
+   };
+   wk = pdo_map_set(context, slave, 0x1600,
+                    rx_entries, sizeof(rx_entries) / sizeof(rx_entries[0]));
+   if (wk <= 0)
+   {
+      printf("    Slave %d: 重建 RxPDO (0x1600) 失败 (wk=%d)\n", slave, wk);
+      return 0;
+   }
+   printf("    Slave %d: RxPDO (0x1600) 已重建为 3 项 (CW + Target + Mode)\n", slave);
+
+   /* --- TxPDO 映射条目 (0x1A00) --- */
+   uint32 tx_entries[] = {
+      0x60410010,   /* Status Word,                 16 bit */
+      0x60640020,   /* Actual Motor Position,       32 bit */
+      0x606C0020,   /* Actual Motor Velocity,       32 bit */
+      0x603F0010,   /* Last Error Code,             16 bit */
+      0x60610008,   /* Mode of Operation Display,    8 bit */
+   };
+   wk = pdo_map_set(context, slave, 0x1A00,
+                    tx_entries, sizeof(tx_entries) / sizeof(tx_entries[0]));
+   if (wk <= 0)
+   {
+      printf("    Slave %d: 重建 TxPDO (0x1A00) 失败 (wk=%d)\n", slave, wk);
+      return 0;
+   }
+   printf("    Slave %d: TxPDO (0x1A00) 已重建为 5 项 (SW + Pos + Vel + Err + ModeDisp)\n",
+          slave);
+
+   /* --- SM 分配：SM2 = 0x1600, SM3 = 0x1A00 --- */
+   wk = sm_assign_set(context, slave, 0x1C12, 0x1600);
+   if (wk <= 0)
+   {
+      printf("    Slave %d: SM2 分配 0x1600 失败 (wk=%d)\n", slave, wk);
+      return 0;
+   }
+   wk = sm_assign_set(context, slave, 0x1C13, 0x1A00);
+   if (wk <= 0)
+   {
+      printf("    Slave %d: SM3 分配 0x1A00 失败 (wk=%d)\n", slave, wk);
+      return 0;
+   }
+   printf("<<< [PO2SOconfig] Slave %d: PDO 映射与 SM 分配完成\n", slave);
+
+   /* ================================================================
+    * 电机参数初始化 (速度/加减速)
+    * Mode of Operation 改由 RxPDO 每周期下发，这里不再用 SDO 写 0x6060
+    * ================================================================ */
+   if (slave == MOTION_SLAVE)
+   {
+      uint32 vel = PROFILE_VEL;
+      uint32 acc = PROFILE_ACC;
+
+      (void)ecx_SDOwrite(context, slave, 0x6081, 0x00, FALSE,
+                         sizeof(vel), &vel, EC_TIMEOUTRXM);
+      (void)ecx_SDOwrite(context, slave, 0x6083, 0x00, FALSE,
+                         sizeof(acc), &acc, EC_TIMEOUTRXM);
+      (void)ecx_SDOwrite(context, slave, 0x6084, 0x00, FALSE,
+                         sizeof(acc), &acc, EC_TIMEOUTRXM);
+      printf("    Slave %d: 目标=%d counts (%d°), vel=%u, acc=%u\n",
+             slave, TARGET_COUNTS, TARGET_DEG, vel, acc);
+
+      /* --- 诊断读取 --- */
+      uint16 sw = 0;
+      int8   mode_disp = 0;
+      uint16 err = 0;
+      int    sz_;
+
+      sz_ = sizeof(sw);
+      ecx_SDOread(context, slave, 0x6041, 0x00, FALSE, &sz_, &sw, EC_TIMEOUTRXM);
+      sz_ = sizeof(mode_disp);
+      ecx_SDOread(context, slave, 0x6061, 0x00, FALSE, &sz_, &mode_disp, EC_TIMEOUTRXM);
+      sz_ = sizeof(err);
+      ecx_SDOread(context, slave, 0x603F, 0x00, FALSE, &sz_, &err, EC_TIMEOUTRXM);
+
+      printf("    Slave %d 诊断: SW=0x%04X ModeDisp=%d ErrCode=0x%04X\n",
+             slave, sw, mode_disp, err);
+   }
+   return 1;
+}
+
+/** 每秒的纳秒数，用于时间计算 */
+#define NSEC_PER_SEC  1000000000
+
+/** IOmap 缓冲区，用于存储过程数据的输入输出映射 */
+static uint8 IOmap[4096];
+/** 实时线程句柄，用于 EtherCAT 过程数据交换 */
+static OSAL_THREAD_HANDLE threadrt;
+/** 错误检查线程句柄，用于从站错误处理 */
+static OSAL_THREAD_HANDLE thread1;
+/** 预期的工作计数器（Working Counter），用于验证数据交换是否成功 */
+static int expectedWKC;
+/** 实际的工作计数器 */
+static int wkc;
+/** 映射完成标志，表示 PDO 映射已完成 */
+static int mappingdone;
+/** 运行标志，控制实时线程是否执行数据交换 */
+static int dorun;
+/** 运行状态标志，表示是否处于 OPERATIONAL 状态 */
+static int inOP;
+/** 工作计数器检查计数器，用于检测连续的 WKC 错误 */
+static int dowkccheck;
+/** 当前从站组编号 */
+static int currentgroup = 0;
+/** 循环计数器，记录数据交换的周期数 */
+static int cycle = 0;
+/** 周期时间（纳秒），默认为 1ms */
+static int64_t cycletime = 1000000;
+
+/** EtherCAT 上下文结构体，包含所有 EtherCAT 主站的状态信息 */
+static ecx_contextt ctx;
+
+/** 向 ec_timet 时间结构体添加纳秒
+ * @param ts 指向时间结构体的指针
+ * @param addtime 要添加的时间（纳秒）
+ * 
+ * 功能：
+ * - 将纳秒值转换为秒和纳秒的组合
+ * - 将转换后的时间加到目标时间结构体上
+ */
+void add_time_ns(ec_timet *ts, int64 addtime)
+{
+   ec_timet addts; // 临时时间结构体
+
+   // 计算纳秒部分（取模）
+   addts.tv_nsec = addtime % NSEC_PER_SEC;
+   // 计算秒部分（除法）
+   addts.tv_sec = (addtime - addts.tv_nsec) / NSEC_PER_SEC;
+   // 将临时时间加到目标时间上
+   osal_timespecadd(ts, &addts, ts);
+}
+
+/** PI 控制器的比例增益，用于时间同步 */
+static float pgain = 0.01f;
+/** PI 控制器的积分增益，用于时间同步 */
+static float igain = 0.00002f;
+/** 同步偏移量，设置 Linux 同步点比 DC 同步点晚 500us（示例值） */
+static int64 syncoffset = 500000;
+/** 时间误差，记录当前的时间偏差 */
+static int64 timeerror;
+
+/** PI 控制器计算，使 Linux 时间与 DC（分布式时钟）时间同步
+ * @param reftime 参考时间（DC 时间）
+ * @param cycletime 周期时间（纳秒）
+ * @param offsettime 输出参数，计算出的时间偏移量
+ * 
+ * 功能：
+ * - 使用 PI（比例-积分）控制算法计算时间偏移
+ * - 使 Linux 系统时间与 EtherCAT 从站的 DC 时间同步
+ * - 用于实现精确的周期性数据交换
+ */
+void ec_sync(int64 reftime, int64 cycletime, int64 *offsettime)
+{
+   static int64 integral = 0; // 积分项，累积时间误差
+   int64 delta; // 时间差
+   
+   // 计算相对于周期的时间差
+   delta = (reftime - syncoffset) % cycletime;
+   // 如果时间差超过半个周期，进行修正（处理周期边界）
+   if (delta > (cycletime / 2))
+   {
+      delta = delta - cycletime;
+   }
+   // 计算时间误差（取负值）
+   timeerror = -delta;
+   // 累积误差到积分项
+   integral += timeerror;
+   // PI 控制器输出：比例项 + 积分项
+   *offsettime = (int64)((timeerror * pgain) + (integral * igain));
+}
+
+/** 周期性实时 EtherCAT 线程
+ * 这是主站的核心线程，负责周期性地发送和接收过程数据
+ * 
+ * 功能：
+ * - 等待 PDO 映射完成
+ * - 初始化时间同步
+ * - 周期性地发送过程数据到从站
+ * - 接收从站的过程数据
+ * - 检查工作计数器（WKC）
+ * - 如果支持 DC，进行时间同步
+ * - 处理邮箱数据
+ */
+OSAL_THREAD_FUNC_RT ecatthread(void)
+{
+   ec_timet ts; // 时间结构体，用于周期控制
+   int ht; // 毫秒时间，用于时间对齐
+   static int64_t toff = 0; // 时间偏移量，用于 DC 同步
+
+   dorun = 0; // 初始状态设置为不运行
+   // 等待 PDO 映射完成
+   while (!mappingdone)
+   {
+      osal_usleep(100); // 每 100ms 检查一次
+   }
+   // 获取单调时间（系统启动时间）
+   osal_get_monotonic_time(&ts);
+   // 将时间对齐到下一个毫秒边界
+   ht = (ts.tv_nsec / 1000000) + 1; /* 四舍五入到最近的毫秒 */
+   ts.tv_nsec = ht * 1000000; // 设置纳秒部分
+   // 发送初始过程数据
+   ecx_send_processdata(&ctx);
+   // 主循环：周期性数据交换
+   while (1)
+   {
+      /* 计算下一个周期的开始时间 */
+      add_time_ns(&ts, cycletime + toff);
+      /* 等待到周期开始时间 */
+      osal_monotonic_sleep(&ts);
+      // 如果允许运行
+      if (dorun > 0)
+      {
+         cycle++; // 增加周期计数器
+         // 接收过程数据，使用默认超时时间
+         wkc = ecx_receive_processdata(&ctx, EC_TIMEOUTRET);
+         // 检查工作计数器是否匹配预期值
+         if (wkc != expectedWKC)
+            dowkccheck++; // 不匹配则增加错误计数
+         else
+            dowkccheck = 0; // 匹配则清除错误计数
+
+         // 如果网络支持分布式时钟（DC）且数据交换成功
+         if (ctx.slavelist[0].hasdc && (wkc > 0))
+         {
+            /* 计算时间偏移量，使 Linux 时间与 DC 时间同步 */
+            ec_sync(ctx.DCtime, cycletime, &toff);
+         }
+         // 处理邮箱数据（最多处理 4 个）
+         ecx_mbxhandler(&ctx, 0, 4);
+         // 发送过程数据到从站
+         ecx_send_processdata(&ctx);
+      }
+   }
+}
+
+/** 从站错误处理线程
+ * 这是一个独立的线程，用于监控和处理从站的状态变化
+ * 
+ * 功能：
+ * - 监控工作计数器（WKC）错误
+ * - 检查从站状态
+ * - 处理从站错误（SAFE_OP + ERROR）
+ * - 恢复从站到 OPERATIONAL 状态
+ * - 处理从站丢失和恢复
+ */
+OSAL_THREAD_FUNC ecatcheck(void)
+{
+   int slaveix; // 从站索引
+
+   // 主循环：持续监控从站状态
+   while (1)
+   {
+      // 如果处于 OPERATIONAL 状态且检测到 WKC 错误或需要检查从站状态
+      if (inOP && ((dowkccheck > 2) || ctx.grouplist[currentgroup].docheckstate))
+      {
+         /* 一个或多个从站没有响应 */
+         ctx.grouplist[currentgroup].docheckstate = FALSE;
+         // 读取所有从站的状态
+         ecx_readstate(&ctx);
+         // 遍历所有从站
+         for (slaveix = 1; slaveix <= ctx.slavecount; slaveix++)
+         {
+            ec_slavet *slave = &ctx.slavelist[slaveix]; // 获取从站指针
+
+            // 检查从站是否在当前组且状态不是 OPERATIONAL
+            if ((slave->group == currentgroup) && (slave->state != EC_STATE_OPERATIONAL))
+            {
+               ctx.grouplist[currentgroup].docheckstate = TRUE;
+               // 从站处于 SAFE_OP + ERROR 状态
+               if (slave->state == (EC_STATE_SAFE_OP + EC_STATE_ERROR))
+               {
+                  printf("ERROR : slave %d is in SAFE_OP + ERROR, attempting ack.\n", slaveix);
+                  slave->state = (EC_STATE_SAFE_OP + EC_STATE_ACK); // 设置 ACK 标志
+                  ecx_writestate(&ctx, slaveix); // 写入状态
+               }
+               // 从站处于 SAFE_OP 状态
+               else if (slave->state == EC_STATE_SAFE_OP)
+               {
+                  printf("WARNING : slave %d is in SAFE_OP, change to OPERATIONAL.\n", slaveix);
+                  slave->state = EC_STATE_OPERATIONAL; // 设置为 OPERATIONAL
+                  if (slave->mbxhandlerstate == ECT_MBXH_LOST) slave->mbxhandlerstate = ECT_MBXH_CYCLIC; // 恢复邮箱处理程序
+                  ecx_writestate(&ctx, slaveix); // 写入状态
+               }
+               // 从站状态大于 NONE（已初始化但不是 OPERATIONAL）
+               else if (slave->state > EC_STATE_NONE)
+               {
+                  // 尝试重新配置从站
+                  if (ecx_reconfig_slave(&ctx, slaveix, EC_TIMEOUTMON) >= EC_STATE_PRE_OP)
+                  {
+                     slave->islost = FALSE; // 标记从站未丢失
+                     printf("MESSAGE : slave %d reconfigured\n", slaveix);
+                  }
+               }
+               // 从站未丢失但状态为 NONE
+               else if (!slave->islost)
+               {
+                  /* 重新检查状态 */
+                  ecx_statecheck(&ctx, slaveix, EC_STATE_OPERATIONAL, EC_TIMEOUTRET);
+                  if (slave->state == EC_STATE_NONE)
+                  {
+                     slave->islost = TRUE; // 标记从站已丢失
+                     slave->mbxhandlerstate = ECT_MBXH_LOST; // 设置邮箱处理程序状态为丢失
+                     /* 清零该从站的输入数据 */
+                     if (slave->Ibytes)
+                     {
+                        memset(slave->inputs, 0x00, slave->Ibytes);
+                     }
+                     printf("ERROR : slave %d lost\n", slaveix);
+                  }
+               }
+            }
+            // 从站已丢失
+            if (slave->islost)
+            {
+               // 从站处于 INIT 或更低状态
+               if (slave->state <= EC_STATE_INIT)
+               {
+                  // 尝试恢复从站
+                  if (ecx_recover_slave(&ctx, slaveix, EC_TIMEOUTMON))
+                  {
+                     slave->islost = FALSE; // 标记从站已恢复
+                     printf("MESSAGE : slave %d recovered\n", slaveix);
+                  }
+               }
+               // 从站状态高于 INIT
+               else
+               {
+                  slave->islost = FALSE; // 标记从站未丢失
+                  printf("MESSAGE : slave %d found\n", slaveix);
+               }
+            }
+         }
+         // 如果没有从站需要检查状态
+         if (!ctx.grouplist[currentgroup].docheckstate)
+            printf("OK : all slaves resumed OPERATIONAL.\n");
+         dowkccheck = 0; // 清除 WKC 错误计数
+      }
+      osal_usleep(10000); // 每 10ms 检查一次
+   }
+}
+
+/** 将网络转换到 OPERATIONAL 状态
+ * 这是 EtherCAT 主站启动的核心函数 相当于是配置并初始化从站
+ * @param ifname 网络接口名称（如 "eth0"）
+ * 
+ * 功能：
+ * - 初始化 EtherCAT 主站
+ * - 枚举和配置从站
+ * - 配置 PDO 映射
+ * - 配置分布式时钟（DC）
+ * - 启动邮箱处理程序
+ * - 切换到 OPERATIONAL 状态
+ * - 运行数据交换循环
+ * - 清理并关闭
+ */
+void ecatbringup(char *ifname)
+{
+   printf("EtherCAT Startup\n");
+   // 初始化 EtherCAT 主站，打开网络接口
+   int rv = ecx_init(&ctx, ifname);
+   if (rv) // 如果初始化成功
+   {
+      // 枚举并初始化所有从站，读取 EEPROM 信息， 这里会自动从INIT转换到PRE-OP
+      ecx_config_init(&ctx);
+      if (ctx.slavecount > 0) // 如果检测到从站
+      {
+         ec_groupt *group = &ctx.grouplist[0]; // 获取从站组指针
+
+         /* 给所有从站注册 PO2SOconfig 回调
+          * 必须在 ecx_config_init() 之后、ecx_config_map_group() 之前完成 */
+         for (int s = 1; s <= ctx.slavecount; s++)
+         {
+            ctx.slavelist[s].PO2SOconfig = my_po2so_config;
+         }
+         printf("已为 %d 个从站注册 PO2SOconfig 回调\n", ctx.slavecount);
+
+         // 配置 PDO 映射，将过程数据映射到 IOmap 缓冲区
+         ecx_config_map_group(&ctx, IOmap, 0); // 这行代码相当于调用了整个ec_config文件，因为ecx_config_map_group是主API
+         // 计算预期的工作计数器（输出 WKC * 2 + 输入 WKC）
+         expectedWKC = (group->outputsWKC * 2) + group->inputsWKC;
+         printf("%d slaves found and configured.\n", ctx.slavecount);
+
+         // 显示 IO 分段信息
+         printf("segments : %d : %d %d %d %d\n",
+                group->nsegments,
+                group->IOsegment[0],
+                group->IOsegment[1],
+                group->IOsegment[2],
+                group->IOsegment[3]);
+
+         /* 配置分布式时钟（DC） */
+         mappingdone = 1; // 标记映射已完成
+         ecx_configdc(&ctx); // 配置 DC，调用ec_dc文件的主API
+
+         /* PP 模式下不启用 DC SYNC0：YH052 等国产伺服一旦启用 SYNC0
+          * 就要求 PDO 周期与 SYNC0 周期严格对齐并锁 DC 时间，否则会报
+          * 同步错误 (0x07A0) 并锁死 Fault，CW=0x80 也无法清除。
+          * 这里显式停用 SYNC0，让伺服走自由运行 / SM 同步即可。 */
+         for (int si = 1; si <= ctx.slavecount; si++)
+         {
+            if (ctx.slavelist[si].hasdc)
+            {
+               ecx_dcsync0(&ctx, si, FALSE, 0, 0);
+               printf(" Slave %d: DC SYNC0 已停用 (PP 模式不需要)\n", si);
+            }
+            else
+            {
+               printf(" Slave %d: 不支持 DC，跳过 SYNC0\n", si);
+            }
+         }
+
+         /* 将所有支持 CoE 的从站添加到循环邮箱处理程序 */
+         int sdoslave = -1; // SDO 从站索引
+         for (int si = 1; si <= ctx.slavecount; si++)
+         {
+            ec_slavet *slave = &ctx.slavelist[si]; // 获取从站指针
+            if (slave->CoEdetails > 0) // 如果支持 CoE
+            {
+               ecx_slavembxcyclic(&ctx, si); // 添加到循环邮箱处理程序
+               sdoslave = si; // 记录 SDO 从站索引
+               printf(" Slave %d added to cyclic mailbox handler\n", si);
+            }
+         }
+
+         /* === 关键修复：在 RT 线程启动前预填 outputs[] ===
+          * 防止 IOmap 全 0 → RxPDO CW=0 (Disable voltage) + Mode=0 (No mode)
+          * 这会把 SDO 刚写的 Mode 覆盖掉，导致伺服始终停在 Switch on disabled */
+         if (ctx.slavecount >= MOTION_SLAVE &&
+             ctx.slavelist[MOTION_SLAVE].outputs != NULL)
+         {
+            uint8_t *out = ctx.slavelist[MOTION_SLAVE].outputs;
+            out[RXPDO_OFFSET_CW    ] = 0x06;  /* CW = Shutdown */
+            out[RXPDO_OFFSET_CW + 1] = 0x00;
+            out[RXPDO_OFFSET_TARGET    ] = 0;
+            out[RXPDO_OFFSET_TARGET + 1] = 0;
+            out[RXPDO_OFFSET_TARGET + 2] = 0;
+            out[RXPDO_OFFSET_TARGET + 3] = 0;
+            out[RXPDO_OFFSET_MODE      ] = OP_MODE_PP;  /* Mode = PP */
+            printf(" outputs[] 预填: CW=0x06, Target=0, Mode=%d\n", OP_MODE_PP);
+         }
+
+         /* 启动 RT 线程，让 PDO 交换先跑起来（邮箱协议需要它激活） */
+         dorun = 1;
+         osal_usleep(1000000); // 等待 1 秒让网络稳定
+
+         /* === SAFE-OP 阶段预初始化 ===
+          * 注意：dorun=1 已开启，RT 线程每 1ms 通过 PDO 写 outputs 里的 CW=0x06，
+          * 因此**不要**再用 SDO 写 0x6040=0x80（会被 PDO 立即覆盖，且无法形成
+          * 持续 Fault Reset 上升沿）。Fault Reset 改在 OP 状态机里用显式 0→1
+          * 边沿处理。这里只读一下当前 SW / Mode / ErrCode 用作诊断。 */
+         if (ctx.slavecount >= MOTION_SLAVE)
+         {
+            int8   md = 0;
+            uint16 sw = 0;
+            uint16 er = 0;
+            int sz_;
+            sz_ = sizeof(md);
+            ecx_SDOread(&ctx, MOTION_SLAVE, 0x6061, 0x00, FALSE, &sz_, &md, EC_TIMEOUTRXM);
+            sz_ = sizeof(sw);
+            ecx_SDOread(&ctx, MOTION_SLAVE, 0x6041, 0x00, FALSE, &sz_, &sw, EC_TIMEOUTRXM);
+            sz_ = sizeof(er);
+            ecx_SDOread(&ctx, MOTION_SLAVE, 0x603F, 0x00, FALSE, &sz_, &er, EC_TIMEOUTRXM);
+            printf(" SAFE-OP 回读: ModeDisp=%d SW=0x%04X ErrCode=0x%04X\n", md, sw, er);
+         }
+
+         /* 切换到 OPERATIONAL 状态 */
+         ctx.slavelist[0].state = EC_STATE_OPERATIONAL; // 设置主站状态
+         ecx_writestate(&ctx, 0); // 写入状态到所有从站
+         ecx_statecheck(&ctx, 0, EC_STATE_OPERATIONAL, EC_TIMEOUTSTATE); // 检查状态
+
+         // 如果没有成功切换到 OPERATIONAL 状态
+         if (ctx.slavelist[0].state != EC_STATE_OPERATIONAL)
+         {
+            ecx_readstate(&ctx); // 读取所有从站状态
+            for (int si = 1; si <= ctx.slavecount; si++)
+            {
+               ec_slavet *slave = &ctx.slavelist[si]; // 获取从站指针
+               if (slave->state != EC_STATE_OPERATIONAL) // 如果从站不在 OPERATIONAL 状态
+               {
+                  // 显示从站状态信息
+                  printf("Slave %d State=0x%2.2x StatusCode=0x%4.4x : %s\n",
+                         si,
+                         slave->state,
+                         slave->ALstatuscode,
+                         ec_ALstatuscode2string(slave->ALstatuscode));
+               }
+            }
+         }
+         else // 成功切换到 OPERATIONAL 状态
+         {
+            int size; // 数据大小
+
+            printf("EtherCAT OP\n");
+            inOP = TRUE; // 设置运行状态标志
+
+            (void)size; /* 不再使用旧的局部 size，避免编译警告 */
+
+            /* === CiA402 状态机 + PP 模式定位演示 ===
+             * PP (Mode=1)：设一次绝对目标 + bit4 new-setpoint 上升沿触发，伺服内部规划轨迹
+             * 关键：target 永远用 base_pos + TARGET_COUNTS（绝对位置），避免 bit6 相对模式带来的状态机噪声 */
+            int32_t  base_pos = 0;         /* 刚使能时的起始位置 */
+            int32_t  final_target = 0;     /* 终点（绝对 counts） */
+            int      pp_hold = 0;          /* bit4=0 保持周期计数 */
+            int      move_triggered = 0;   /* 是否已经触发过一次定位 */
+            int      reached_logged = 0;   /* 是否打印过"到位"日志 */
+            int      enabled_logged = 0;
+            const char *st_name = "?";
+            /* Fault Reset 显式边沿状态：
+             *   0 = 未在复位流程
+             *   1..N = 正在发"低电平" CW=0x00 制造下降沿
+             *   N+1  = 单次发 CW=0x80 上升沿
+             * 之后回到 0，等下一周期状态机正常推进。 */
+            int      fr_phase = 0;
+            const int FR_LOW_CYCLES = 10; /* 10 个周期 (≈40ms) 的低电平窗口 */
+            /* 第一次出现非零错误码时立即打印一次，定位 Fault 触发时刻 */
+            uint16_t prev_err = 0;
+            uint16_t prev_sw  = 0xFFFF;
+
+            /* 非循环循环：25000 次 × 4ms = 100 秒 */
+            for (int i = 0; i < 25000; i++)
+            {
+               /* ============================================================
+                * 1) 控制 MOTION_SLAVE：CiA402 状态机推进 + PP 触发
+                * ============================================================ */
+               if (ctx.slavecount >= MOTION_SLAVE &&
+                   ctx.slavelist[MOTION_SLAVE].outputs != NULL &&
+                   ctx.slavelist[MOTION_SLAVE].inputs  != NULL)
+               {
+                  uint8_t *out = ctx.slavelist[MOTION_SLAVE].outputs;
+                  uint8_t *in  = ctx.slavelist[MOTION_SLAVE].inputs;
+
+                  uint16_t sw  = (uint16_t)in[TXPDO_OFFSET_SW]
+                               | ((uint16_t)in[TXPDO_OFFSET_SW + 1] << 8);
+                  int32_t  pos = (int32_t)((uint32_t)in[TXPDO_OFFSET_POS]
+                                 | ((uint32_t)in[TXPDO_OFFSET_POS + 1] << 8)
+                                 | ((uint32_t)in[TXPDO_OFFSET_POS + 2] << 16)
+                                 | ((uint32_t)in[TXPDO_OFFSET_POS + 3] << 24));
+                  uint16_t cw = 0;
+                  int32_t  tgt = pos;          /* 默认 target 跟随当前位置 */
+
+                  /* --- 状态机推进 --- */
+                  if (sw & 0x0008)                          /* bit3 = Fault */
+                  {
+                     /* 严格按上升沿语义：先发 N 个周期 CW=0x00（强制下降沿），
+                      * 再单次发 CW=0x80（产生上升沿），伺服才会真正接受 Fault Reset。
+                      * 一旦 SW 离开 Fault 状态，本分支自然不再进入，fr_phase 保持。 */
+                     if (fr_phase < FR_LOW_CYCLES)
+                     {
+                        cw = 0x0000;
+                        fr_phase++;
+                        st_name = "Fault → 拉低 CW 制造下降沿";
+                     }
+                     else
+                     {
+                        cw = 0x0080;
+                        fr_phase = 0;       /* 下次再次进入会重新拉低 */
+                        st_name = "Fault → CW=0x80 复位";
+                     }
+                  }
+                  else if ((sw & 0x004F) == 0x0040)         /* Switch on disabled */
+                  {
+                     cw = 0x0006;
+                     st_name = "Switch on disabled";
+                  }
+                  else if ((sw & 0x006F) == 0x0021)         /* Ready to switch on */
+                  {
+                     cw = 0x0007;
+                     st_name = "Ready to switch on";
+                  }
+                  else if ((sw & 0x006F) == 0x0023)         /* Switched on */
+                  {
+                     cw = 0x000F;
+                     st_name = "Switched on";
+                  }
+                  else if ((sw & 0x006F) == 0x0027)         /* Operation enabled */
+                  {
+                     if (!enabled_logged)
+                     {
+                        enabled_logged = 1;
+                        base_pos     = pos;
+                        final_target = pos + TARGET_COUNTS;
+                        printf("\n[MOTION] cycle=%d ★ Op Enabled 成功！base=%d final=%d\n",
+                               cycle, base_pos, final_target);
+                     }
+
+                     if (!move_triggered)
+                     {
+                        /* 先发 0x0F 保持 5 个周期 (bit4=0)，再切 0x1F (bit4=1) 产生 new-setpoint 上升沿
+                         * 绝对定位 (bit6=0)：target = final_target 绝对值 */
+                        tgt = final_target;
+                        if (pp_hold < 5)
+                        {
+                           cw = 0x000F;
+                           pp_hold++;
+                           st_name = "Op enabled → 准备触发 (bit4=0)";
+                        }
+                        else
+                        {
+                           cw = 0x001F;           /* bit4=1 触发 */
+                           move_triggered = 1;
+                           st_name = "Op enabled → 已触发新目标";
+                           printf("\n[MOTION] cycle=%d 触发绝对定位 → %d counts (≈%d°)\n",
+                                  cycle, tgt, TARGET_DEG);
+                        }
+                     }
+                     else
+                     {
+                        cw  = 0x000F;             /* 保持使能 */
+                        tgt = final_target;
+                        st_name = "Op enabled → 等待到位";
+
+                        if ((sw & 0x0400) && !reached_logged)   /* bit10 = Target reached */
+                        {
+                           reached_logged = 1;
+                           printf("\n[MOTION] cycle=%d ★ 目标到达！当前位置=%d (期望 %d)\n",
+                                  cycle, pos, final_target);
+                        }
+                     }
+                  }
+                  else
+                  {
+                     cw = 0x0006;
+                     st_name = "未知状态，兜底";
+                  }
+
+                  /* --- 状态/错误码即时变更打印（用于精确定位 Fault 触发时刻）--- */
+                  uint16_t cur_err = (uint16_t)in[TXPDO_OFFSET_ERR]
+                                   | ((uint16_t)in[TXPDO_OFFSET_ERR + 1] << 8);
+                  if (sw != prev_sw || cur_err != prev_err)
+                  {
+                     printf("[CHG] cycle=%d SW:0x%04X→0x%04X Err:0x%04X→0x%04X CW=0x%04X (%s)\n",
+                            cycle, prev_sw, sw, prev_err, cur_err, cw, st_name);
+                     prev_sw = sw;
+                     prev_err = cur_err;
+                  }
+
+                  /* 写 RxPDO 7 字节 */
+                  out[RXPDO_OFFSET_CW    ] = (uint8_t)(cw       & 0xFF);
+                  out[RXPDO_OFFSET_CW + 1] = (uint8_t)((cw >> 8) & 0xFF);
+                  out[RXPDO_OFFSET_TARGET    ] = (uint8_t)(tgt        & 0xFF);
+                  out[RXPDO_OFFSET_TARGET + 1] = (uint8_t)((tgt >>  8) & 0xFF);
+                  out[RXPDO_OFFSET_TARGET + 2] = (uint8_t)((tgt >> 16) & 0xFF);
+                  out[RXPDO_OFFSET_TARGET + 3] = (uint8_t)((tgt >> 24) & 0xFF);
+                  out[RXPDO_OFFSET_MODE      ] = OP_MODE_PP;  /* 1 = PP */
+               }
+
+               /* ============================================================
+                * 2) 每 LOG_DIV 周期打印一次完整 PDO (约 1 秒/行)
+                * ============================================================ */
+               if ((i % LOG_DIV) == 0)
+               {
+                  printf("\n=== cycle=%5d Wck=%d DCtime=%" PRId64 " dt=%" PRId64 " ===\n",
+                         cycle, wkc, ctx.DCtime, timeerror);
+                  for (int s = 1; s <= ctx.slavecount; s++)
+                  {
+                     if (ctx.slavelist[s].outputs == NULL ||
+                         ctx.slavelist[s].inputs  == NULL)
+                        continue;
+
+                     printf("  Slave%d RxPDO[%2u]:", s, ctx.slavelist[s].Obytes);
+                     for (uint32_t j = 0; j < ctx.slavelist[s].Obytes; j++)
+                        printf(" %02x", ctx.slavelist[s].outputs[j]);
+
+                     printf("\n  Slave%d TxPDO[%2u]:", s, ctx.slavelist[s].Ibytes);
+                     for (uint32_t j = 0; j < ctx.slavelist[s].Ibytes; j++)
+                        printf(" %02x", ctx.slavelist[s].inputs[j]);
+
+                     /* 仅 MOTION_SLAVE 解码关键字段方便阅读 */
+                     if (s == MOTION_SLAVE)
+                     {
+                        uint8_t *in  = ctx.slavelist[s].inputs;
+                        uint8_t *out = ctx.slavelist[s].outputs;
+                        uint16_t sw = (uint16_t)in[TXPDO_OFFSET_SW]
+                                    | ((uint16_t)in[TXPDO_OFFSET_SW + 1] << 8);
+                        uint16_t cw = (uint16_t)out[RXPDO_OFFSET_CW]
+                                    | ((uint16_t)out[RXPDO_OFFSET_CW + 1] << 8);
+                        int32_t pos = (int32_t)((uint32_t)in[TXPDO_OFFSET_POS]
+                                      | ((uint32_t)in[TXPDO_OFFSET_POS + 1] << 8)
+                                      | ((uint32_t)in[TXPDO_OFFSET_POS + 2] << 16)
+                                      | ((uint32_t)in[TXPDO_OFFSET_POS + 3] << 24));
+                        int8_t   md = (int8_t)in[TXPDO_OFFSET_MODEDISP];
+                        uint16_t er = (uint16_t)in[TXPDO_OFFSET_ERR]
+                                    | ((uint16_t)in[TXPDO_OFFSET_ERR + 1] << 8);
+                        printf("\n    → CW=0x%04X SW=0x%04X 状态=%s pos=%d Mode=%d Err=0x%04X",
+                               cw, sw, st_name, pos, md, er);
+
+                        /* 按 CiA402 解码关键位，核对状态是否满足状态机过渡条件 */
+                        int b_rso = (sw >> 0) & 1;  /* Ready to switch on */
+                        int b_so  = (sw >> 1) & 1;  /* Switched on */
+                        int b_oe  = (sw >> 2) & 1;  /* Operation enabled */
+                        int b_f   = (sw >> 3) & 1;  /* Fault */
+                        int b_ve  = (sw >> 4) & 1;  /* Voltage enabled */
+                        int b_qs  = (sw >> 5) & 1;  /* Quick stop */
+                        int b_sd  = (sw >> 6) & 1;  /* Switch on disabled */
+                        int b_wrn = (sw >> 7) & 1;  /* Warning */
+                        int b_rem = (sw >> 9) & 1;  /* Remote */
+                        int b_tr  = (sw >> 10) & 1; /* Target reached */
+                        printf("\n       SW bits: RSO=%d SO=%d OE=%d F=%d VE=%d QS=%d SD=%d WRN=%d REM=%d TR=%d",
+                               b_rso, b_so, b_oe, b_f, b_ve, b_qs, b_sd, b_wrn, b_rem, b_tr);
+
+                        /* 读取数字输入 0x60FD（若支持）帮助判断急停/使能硬件输入 */
+                        uint32_t din = 0;
+                        int sz_din = (int)sizeof(din);
+                        int wkc_din = ecx_SDOread(&ctx, s, 0x60FD, 0x00, FALSE, &sz_din, &din, EC_TIMEOUTRXM);
+                        if (wkc_din > 0)
+                           printf("\n       DI(0x60FD)=0x%08X (wkc=%d)", din, wkc_din);
+                     }
+                     printf("\n");
+                  }
+                  fflush(stdout);
+               }
+
+               /* 演示从其他线程进行 SDO 访问 */
+               if (sdoslave > 0)
+               {
+                  uint32_t value = 0;
+                  int sdosize = sizeof(value);
+                  int sdo_wkc = ecx_SDOread(&ctx, sdoslave, 0x1018, 0x02,
+                                            FALSE, &sdosize, &value, EC_TIMEOUTRXM);
+                  (void)sdo_wkc;
+               }
+
+               osal_usleep(CYCLE_TIME_US); /* 周期 4ms (CSP 模式要求) */
+            }
+            printf("\n"); // 换行
+            dorun = 0; // 停止实时线程
+            inOP = FALSE; // 清除运行状态标志
+         }
+
+         /* 切换到 SAFE_OP 状态 */
+         printf("EtherCAT to SAFE_OP\n");
+         ctx.slavelist[0].state = EC_STATE_SAFE_OP; // 设置状态
+         ecx_writestate(&ctx, 0); // 写入状态
+         ecx_statecheck(&ctx, 0, EC_STATE_SAFE_OP, EC_TIMEOUTSTATE); // 检查状态
+
+         /* 切换到 INIT 状态 */
+         printf("EtherCAT to INIT\n");
+         ctx.slavelist[0].state = EC_STATE_INIT; // 设置状态
+         ecx_writestate(&ctx, 0); // 写入状态
+         ecx_statecheck(&ctx, 0, EC_STATE_INIT, EC_TIMEOUTSTATE); // 检查状态
+      }
+   }
+}
+
+/** 主函数
+ * 程序入口点
+ * @param argc 命令行参数数量
+ * @param argv 命令行参数数组
+ * 
+ * 功能：
+ * - 解析命令行参数
+ * - 创建实时线程和错误检查线程
+ * - 启动 EtherCAT 网络
+ * - 显示可用适配器（如果未提供网络接口）
+ * 
+ * 用法：
+ *   ec_sample ifname1 [cycletime]
+ *   ifname = 网络接口名称（如 eth0）
+ *   cycletime = 周期时间（微秒，可选）
+ */
+int main(int argc, char *argv[])
+{
+   /* 启用双路日志：stdout 同时输出到屏幕和 ./ec_sample_run.log
+    * 必须在第一条 printf 之前调用 */
+   setup_dual_log("./ec_sample_run.log");
+
+   printf("SOEM (Simple Open EtherCAT Master)\nec_sample\n");
+
+   // 如果提供了第二个参数（周期时间）
+   if (argc > 2)
+      cycletime = atoi(argv[2]) * 1000; // 将微秒转换为纳秒
+
+   // 如果提供了网络接口名称
+   if (argc > 1)
+   {
+      /* 创建过程数据线程（实时线程） */
+      osal_thread_create_rt(&threadrt, 128000, &ecatthread, NULL); // 调用了ecatthread函数
+      /* 创建从站错误处理线程 */
+      osal_thread_create(&thread1, 128000, &ecatcheck, NULL);
+      /* 启动网络 */
+      ecatbringup(argv[1]);
+   }
+   else // 未提供网络接口名称
+   {
+      ec_adaptert *adapter = NULL; // 适配器指针
+      ec_adaptert *head = NULL; // 适配器链表头指针
+      // 显示用法信息
+      printf("Usage: ec_sample ifname1 [cycletime]\n");
+      printf("ifname = eth0 for example\n");
+      printf("cycletime in us\n");
+
+      // 显示所有可用的网络适配器
+      printf("\nAvailable adapters:\n");
+      head = adapter = ec_find_adapters(); // 查找所有适配器
+      while (adapter != NULL) // 遍历适配器链表
+      {
+         printf("    - %s  (%s)\n", adapter->name, adapter->desc); // 显示适配器名称和描述
+         adapter = adapter->next; // 移动到下一个适配器
+      }
+      ec_free_adapters(head); // 释放适配器链表内存
+   }
+
+   printf("End program\n"); // 显示程序结束信息
+   return (0); // 返回成功
+}

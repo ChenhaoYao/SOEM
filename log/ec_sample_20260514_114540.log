@@ -1,0 +1,63 @@
+[LOG] 输出文件: log/ec_sample_20260514_114540.log
+SOEM ec_sample (精简版) — 让电机转 30°
+[BOOT] EtherCAT init on enp0s31f6
+[BOOT] 找到 1 个从站，注册 PO2SOconfig 完成
+[PRE-OP] slave1 PDO 映射 OK，target=4369066 counts (30°), vel=728177, acc=728177
+[BOOT] PDO 映射完成，expectedWKC=3，IO segment[0]=21
+[BOOT] 进入 OP，开始 CiA402 状态机推进
+[CHG] cycle=504 SW:0xFFFF→0x0210 (?) Err:0xFFFF→0x0000 CW=0x0006
+[TICK] cycle=504 wkc=3 SW=0x0210 (?) CW=0x0006 pos=-137 Err=0x0000
+[CHG] cycle=508 SW:0x0210→0x0650 (Switch on disabled) Err:0x0000→0x0000 CW=0x0006
+[TICK] cycle=708 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-137 Err=0x0000
+[TICK] cycle=911 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=1114 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=1317 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-137 Err=0x0000
+[TICK] cycle=1520 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=1723 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-139 Err=0x0000
+[TICK] cycle=1927 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=2130 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-139 Err=0x0000
+[TICK] cycle=2334 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=2537 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=2741 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=2944 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=3148 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-137 Err=0x0000
+[TICK] cycle=3351 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-137 Err=0x0000
+[TICK] cycle=3555 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-137 Err=0x0000
+[TICK] cycle=3758 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-137 Err=0x0000
+[TICK] cycle=3962 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=4165 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=4368 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-137 Err=0x0000
+[TICK] cycle=4571 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-138 Err=0x0000
+[TICK] cycle=4774 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=-137 Err=0x0000
+[CHG] cycle=4795 SW:0x0650→0x0631 (Ready to switch on) Err:0x0000→0x0000 CW=0x0007
+[TICK] cycle=4977 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=-139 Err=0x0000
+[TICK] cycle=5181 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=-138 Err=0x0000
+[TICK] cycle=5384 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=-137 Err=0x0000
+[TICK] cycle=5587 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=-138 Err=0x0000
+[TICK] cycle=5790 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=-139 Err=0x0000
+[CHG] cycle=5900 SW:0x0631→0x0633 (Switched on) Err:0x0000→0x0000 CW=0x000F
+[TICK] cycle=5993 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=6196 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=6399 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=6603 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-137 Err=0x0000
+[TICK] cycle=6806 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=7009 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-137 Err=0x0000
+[TICK] cycle=7212 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=7415 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=7619 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=7822 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-136 Err=0x0000
+[TICK] cycle=8025 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=8228 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=8431 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-139 Err=0x0000
+[TICK] cycle=8634 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=8837 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-137 Err=0x0000
+[TICK] cycle=9041 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=9244 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[TICK] cycle=9447 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=-138 Err=0x0000
+[MOTION] cycle=9561 Op Enabled, base=-138 → final=4368928
+[CHG] cycle=9561 SW:0x0633→0x0637 (Operation enabled) Err:0x0000→0x0000 CW=0x000F
+[MOTION] cycle=9581 触发 PP 定位 → 4368928 counts (30°)
+[MOTION] cycle=9585 Target Reached, pos=-51 (期望 4368928, 误差 -4368979)
+[TICK] cycle=9650 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=27 Err=0x0000
+[DONE] 主循环结束
+[EXIT] 已回到 INIT

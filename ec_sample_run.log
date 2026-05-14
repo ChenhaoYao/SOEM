@@ -1,0 +1,101 @@
+SOEM (Simple Open EtherCAT Master)
+ec_sample
+EtherCAT Startup
+已为 1 个从站注册 PO2SOconfig 回调
+>>> [PO2SOconfig] Slave 1: 开始重建 PDO 映射
+    Slave 1: RxPDO (0x1600) 已重建为 3 项 (CW + Target + Mode)
+    Slave 1: TxPDO (0x1A00) 已重建为 5 项 (SW + Pos + Vel + Err + ModeDisp)
+<<< [PO2SOconfig] Slave 1: PDO 映射与 SM 分配完成
+    Slave 1: 目标=4369066 counts (30°), vel=728177, acc=728177
+    Slave 1 诊断: SW=0x0618 ModeDisp=1 ErrCode=0x07A0
+1 slaves found and configured.
+segments : 1 : 21 0 0 0
+ Slave 1: DC SYNC0 已停用 (PP 模式不需要)
+ Slave 1 added to cyclic mailbox handler
+ outputs[] 预填: CW=0x06, Target=0, Mode=1
+ SAFE-OP 回读: ModeDisp=1 SW=0x0618 ErrCode=0x07A0
+EtherCAT OP
+
+=== cycle= 1014 Wck=3 DCtime=831908711449534910 dt=-34910 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle= 3018 Wck=3 DCtime=831908713453421310 dt=78690 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle= 5022 Wck=3 DCtime=831908715457414030 dt=85970 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle= 7026 Wck=3 DCtime=831908717461413870 dt=86130 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle= 9030 Wck=3 DCtime=831908719465408190 dt=91810 ===
+  Slave1 RxPDO[ 7]: 80 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0080 SW=0x0618 状态=Fault → CW=0x80 复位 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle=11034 Wck=3 DCtime=831908721469408511 dt=91489 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle=13038 Wck=3 DCtime=831908723473408990 dt=91010 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle=15042 Wck=3 DCtime=831908725477407630 dt=92370 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle=17046 Wck=3 DCtime=831908727481409070 dt=90930 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle=19050 Wck=3 DCtime=831908729485400110 dt=99890 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle=21054 Wck=3 DCtime=831908731489390190 dt=109810 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)
+
+=== cycle=23058 Wck=3 DCtime=831908733493415870 dt=84130 ===
+  Slave1 RxPDO[ 7]: 00 00 00 00 00 00 01
+  Slave1 TxPDO[13]: 18 06 00 00 00 00 00 00 00 00 a0 07 01
+    → CW=0x0000 SW=0x0618 状态=Fault → 拉低 CW 制造下降沿 pos=0 Mode=1 Err=0x07A0
+       SW bits: RSO=0 SO=0 OE=0 F=1 VE=1 QS=0 SD=0 WRN=0 REM=1 TR=1
+       DI(0x60FD)=0x00000000 (wkc=1)

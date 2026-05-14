@@ -1,0 +1,220 @@
+[LOG] 输出文件: log/ec_sample_20260514_162607.log
+SOEM ec_sample (精简版) — 让电机转 30°
+[BOOT] EtherCAT init on enp0s31f6
+[BOOT] 找到 1 个从站，注册 PO2SOconfig 完成
+[PRE-OP] slave1 PDO 映射 OK，target=4369066 counts (30°), vel=728177, acc=728177
+[BOOT] PDO 映射完成，expectedWKC=3，IO segment[0]=21
+[BOOT] 进入 OP，开始 CiA402 状态机推进
+[CHG] cycle=502 SW:0xFFFF→0x0210 (?) Err:0xFFFF→0x0000 CW=0x0006
+[TICK] cycle=502 wkc=3 SW=0x0210 (?) CW=0x0006 pos=14 Err=0x0000
+[CHG] cycle=506 SW:0x0210→0x0650 (Switch on disabled) Err:0x0000→0x0000 CW=0x0006
+[TICK] cycle=705 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=908 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=1112 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=14 Err=0x0000
+[TICK] cycle=1315 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=1518 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=16 Err=0x0000
+[TICK] cycle=1721 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=1924 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=2127 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=2330 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=2533 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=14 Err=0x0000
+[TICK] cycle=2736 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=2939 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=3142 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=14 Err=0x0000
+[TICK] cycle=3345 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=16 Err=0x0000
+[TICK] cycle=3548 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=3751 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=3954 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=4157 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=4360 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=4563 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=14 Err=0x0000
+[TICK] cycle=4766 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=16 Err=0x0000
+[TICK] cycle=4969 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=14 Err=0x0000
+[TICK] cycle=5173 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=5376 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=5579 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=5782 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=16 Err=0x0000
+[TICK] cycle=5985 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=14 Err=0x0000
+[TICK] cycle=6188 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=16 Err=0x0000
+[TICK] cycle=6391 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=6594 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=6797 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=14 Err=0x0000
+[TICK] cycle=7000 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=14 Err=0x0000
+[TICK] cycle=7203 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=7406 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=7609 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=7812 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=14 Err=0x0000
+[TICK] cycle=8015 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=8218 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=13 Err=0x0000
+[TICK] cycle=8421 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[TICK] cycle=8624 wkc=3 SW=0x0650 (Switch on disabled) CW=0x0006 pos=15 Err=0x0000
+[CHG] cycle=8775 SW:0x0650→0x0631 (Ready to switch on) Err:0x0000→0x0000 CW=0x0007
+[TICK] cycle=8827 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=16 Err=0x0000
+[TICK] cycle=9030 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=15 Err=0x0000
+[TICK] cycle=9233 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=15 Err=0x0000
+[TICK] cycle=9436 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=14 Err=0x0000
+[TICK] cycle=9640 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=15 Err=0x0000
+[TICK] cycle=9843 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=15 Err=0x0000
+[TICK] cycle=10046 wkc=3 SW=0x0631 (Ready to switch on) CW=0x0007 pos=15 Err=0x0000
+[CHG] cycle=10172 SW:0x0631→0x0633 (Switched on) Err:0x0000→0x0000 CW=0x000F
+[TICK] cycle=10249 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=10452 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=10655 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=10858 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=11062 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=11265 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=11468 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=11671 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=11874 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=12078 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=12281 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=12484 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=12687 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=16 Err=0x0000
+[TICK] cycle=12891 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=13094 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=13297 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=13501 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=13704 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=16 Err=0x0000
+[TICK] cycle=13907 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=14111 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=14314 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=14517 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=16 Err=0x0000
+[TICK] cycle=14720 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=14924 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=15127 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=15330 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=15534 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=15737 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=15940 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=16143 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=16346 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=16549 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=16752 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=16956 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=17159 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=17362 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=17565 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=17768 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=17971 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=18174 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=18377 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=18580 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=18783 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=18986 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=19189 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=19393 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=16 Err=0x0000
+[TICK] cycle=19596 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=19799 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=20002 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=20205 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=20408 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[TICK] cycle=20611 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=20815 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=21018 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=21222 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=21425 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=21628 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=21831 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=22034 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=16 Err=0x0000
+[TICK] cycle=22237 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=22440 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=22643 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=15 Err=0x0000
+[TICK] cycle=22847 wkc=3 SW=0x0633 (Switched on) CW=0x000F pos=14 Err=0x0000
+[MOTION] cycle=22912 Op Enabled, base=15 → final=4369081
+[CHG] cycle=22912 SW:0x0633→0x0637 (Operation enabled) Err:0x0000→0x0000 CW=0x000F
+[MOTION] cycle=22932 触发 PP 定位 → 4369081 counts (30°)
+[TICK] cycle=23050 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-170 Err=0x0000
+[TICK] cycle=23253 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-179 Err=0x0000
+[TICK] cycle=23456 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-184 Err=0x0000
+[TICK] cycle=23659 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-186 Err=0x0000
+[TICK] cycle=23862 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-185 Err=0x0000
+[TICK] cycle=24065 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-182 Err=0x0000
+[TICK] cycle=24268 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-187 Err=0x0000
+[TICK] cycle=24471 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-185 Err=0x0000
+[TICK] cycle=24674 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-185 Err=0x0000
+[TICK] cycle=24877 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-185 Err=0x0000
+[TICK] cycle=25080 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-184 Err=0x0000
+[TICK] cycle=25284 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-185 Err=0x0000
+[TICK] cycle=25487 wkc=3 SW=0x0637 (Operation enabled) CW=0x001F pos=-185 Err=0x0000
+[MOTION] cycle=25678 Set-point acknowledged, SW=0x1637 pos=-185 err=-4369266
+[CHG] cycle=25678 SW:0x0637→0x1637 (Operation enabled) Err:0x0000→0x0000 CW=0x001F
+[TICK] cycle=25690 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=25893 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=26096 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=26299 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=26502 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=26705 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=26908 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=27111 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=27314 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=27518 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=27721 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=27924 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=28127 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=28330 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=28534 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=28737 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=28940 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=29144 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=29347 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=29550 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=29753 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=29957 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=30160 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=30363 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=30567 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=30770 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=30973 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=31176 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=31379 wkc=3 SW=0x1637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[MOTION] cycle=31384 Set-point acknowledge released, SW=0x0637 pos=-185 err=-4369266
+[CHG] cycle=31384 SW:0x1637→0x0637 (Operation enabled) Err:0x0000→0x0000 CW=0x000F
+[TICK] cycle=31583 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=31786 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=31990 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=32193 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=32397 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=32600 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=32804 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=33007 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=33210 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=33413 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=33616 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=33819 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=34022 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=34225 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=34428 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=34631 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=34834 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=35038 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=35241 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=35444 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=35647 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=35850 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=36053 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=36256 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=36459 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=36662 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=36866 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=37069 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=37272 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=37475 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=37678 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=37882 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=38085 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-184 Err=0x0000
+[TICK] cycle=38288 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=38491 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=38695 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=38898 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=39101 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=39305 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=39508 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=39711 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=39915 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=40118 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=40321 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=40524 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[TICK] cycle=40727 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-186 Err=0x0000
+[TICK] cycle=40931 wkc=3 SW=0x0637 (Operation enabled) CW=0x000F pos=-185 Err=0x0000
+[DONE] 主循环结束
+[EXIT] 已回到 INIT
