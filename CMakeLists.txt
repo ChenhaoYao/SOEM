@@ -169,15 +169,7 @@ if(SOEM_BUILD_SAMPLES)
   add_subdirectory(samples/firm_update)
   add_subdirectory(samples/simple_ng)
   add_subdirectory(samples/slaveinfo)
-
-  if (${CMAKE_SYSTEM_NAME} STREQUAL Linux)
-    add_subdirectory(samples/eoe_test)
-  endif()
-
-  find_package (Python3 QUIET)
-  if (Python3_FOUND)
-    add_subdirectory(samples/eni_test)
-  endif()
+  add_subdirectory(samples/test)
 endif()
 
 # Platform configuration

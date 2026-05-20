@@ -18,10 +18,10 @@
  */
 void osal_get_monotonic_time(ec_timet *ts)
 {
-   /* Use clock_gettime to prevent possible live-lock.
-    * Gettimeofday uses CLOCK_REALTIME that can get NTP timeadjust.
-    * If this function preempts timeadjust and it uses vpage it live-locks.
-    * Also when using XENOMAI, only clock_gettime is RT safe */
+   /* 使用 clock_gettime 获取单调时间，避免 gettimeofday 使用的系统实时时钟
+    * 受到 NTP 校时或手动修改系统时间的影响。
+    * 在某些实时场景下，gettimeofday 可能因为时间调整和 vpage 机制导致活锁；
+    * XENOMAI 环境中 clock_gettime 也是实时安全的选择。 */
    clock_gettime(CLOCK_MONOTONIC, ts);
 }
 

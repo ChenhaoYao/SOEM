@@ -34,18 +34,20 @@
  * ========================================================================== */
 #define ENC_BITS         19      /* 电机编码器位数 */
 #define GEAR_RATIO       100     /* 减速比 */
-#define TARGET_DEG       180      /* 输出端目标角度（°） */
+#define TARGET_DEG       30      /* 输出端目标角度（°） */
 #define MOVE_DURATION_S  4       /* 期望走完时长（s）→ 决定速度/加速度 */
-#define MOTION_SLAVE_FIRST 1
-#define MAX_MOTION_AXES 7
+#define MOTION_SLAVE_FIRST 4
+#define MAX_MOTION_AXES 1
 #define CYCLE_NS         1000000 /* RT 线程 PDO 周期：1 ms */
 #define LOG_DIV          100      /* 主循环每 N 周期打印一次（≈200ms） */
-#define MAX_CYCLES       10000   /* 主循环上限（≈40s） */
+#define MAX_CYCLES       20000   /* 主循环上限（≈40s） */
 
 /* 由上面派生（不再单独宏） */
 #define TARGET_COUNTS \
    ((int32_t)(((int64_t)1 << ENC_BITS) * GEAR_RATIO * TARGET_DEG / 360))
-#define PROFILE_VEL  ((uint32_t)(TARGET_COUNTS / MOVE_DURATION_S))
+#define TARGET_COUNTS_ABS \
+   ((uint32_t)((TARGET_COUNTS < 0) ? -(int64_t)TARGET_COUNTS : (int64_t)TARGET_COUNTS))
+#define PROFILE_VEL  ((uint32_t)((TARGET_COUNTS_ABS / MOVE_DURATION_S) > 0 ? (TARGET_COUNTS_ABS / MOVE_DURATION_S) : 1))
 #define PROFILE_ACC  PROFILE_VEL    /* 1 秒达目标速度 */
 #define TARGET_TOLERANCE_COUNTS 1000
 
@@ -152,9 +154,9 @@ static int my_po2so_config(ecx_contextt *unused, uint16 slave)
    if (slave >= MOTION_SLAVE_FIRST && slave < MOTION_SLAVE_FIRST + MAX_MOTION_AXES)
    {
       uint32 vel = PROFILE_VEL, acc = PROFILE_ACC;
-      ecx_SDOwrite(&ctx, slave, 0x6081, 0x00, FALSE, sizeof(vel), &vel, EC_TIMEOUTRXM);
-      ecx_SDOwrite(&ctx, slave, 0x6083, 0x00, FALSE, sizeof(acc), &acc, EC_TIMEOUTRXM);
-      ecx_SDOwrite(&ctx, slave, 0x6084, 0x00, FALSE, sizeof(acc), &acc, EC_TIMEOUTRXM);
+      ecx_SDOwrite(&ctx, slave, 0x6081, 0x00, FALSE, sizeof(vel), &vel, EC_TIMEOUTRXM); // 最大速度
+      ecx_SDOwrite(&ctx, slave, 0x6083, 0x00, FALSE, sizeof(acc), &acc, EC_TIMEOUTRXM); // 加速度
+      ecx_SDOwrite(&ctx, slave, 0x6084, 0x00, FALSE, sizeof(acc), &acc, EC_TIMEOUTRXM); // 减速度
       printf("[PRE-OP] slave%d PDO 映射 OK，target=%d counts (%d°), vel=%u, acc=%u\n",
              slave, TARGET_COUNTS, TARGET_DEG, vel, acc);
    }
