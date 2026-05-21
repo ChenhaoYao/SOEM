@@ -37,9 +37,9 @@
 #define CYCLE_NS         1000000 /* RT 周期 = DC Sync0 = 0x60C2 = 1 ms，三者必须一致 */
 #define MOTION_SLAVE_FIRST 1
 #define MAX_MOTION_AXES    1
-#define LOG_DIV            100  /* 每 N 个 RT 周期打一次 TICK 行 */
+#define LOG_DIV            50  /* 每 N 个 RT 周期打一次 TICK 行 */
 #define MAX_CYCLES         40000 /* run_motion 整体超时（10ms 轮询单位） */
-#define MAX_TARGET_LEAD_COUNTS  50000   /* 防御性钳位：tgt - pos 最大允许超前 */
+#define MAX_TARGET_LEAD_COUNTS  20000  /* 命令变化率钳位：|tgt[k]-tgt[k-1]| 上限 (counts/cycle) */
 #define TARGET_TOLERANCE_COUNTS 1000
 #define MODE_CSP      8
 
@@ -58,11 +58,13 @@
 #define RX_TORQOFF  10
 #define RX_MODE     12
 
-/* TxPDO 0x1A00（21B）: SW(2)+6064(4)+606C(4)+6062(4)+60F4(4)+603F(2)+6061(1) */
+/* TxPDO 0x1A00（21B）: SW(2)+6064(4)+606C(4)+6077(2)+60F4(4)+603F(2)+6061(1) */
 #define TX_SW       0
 #define TX_POS      2
-#define TX_ERR      18
-#define TX_MODEDISP 20
+#define TX_VEL      6
+#define TX_TORQ     10
+#define TX_ERR      16
+#define TX_MODEDISP 18
 
 // 每个轴的运行flag集合成一个结构体
 typedef struct
@@ -73,8 +75,10 @@ typedef struct
    int      csp_started;       /* 0=尚未启动 CSP 插补; 1=已启动 */
    int      sync_cycle;        /* csp_started=1 时记录的 RT cycle 起点 */
    int      fault_reset_cnt;   /* Fault 状态下做 0x00->0x80 的脉冲计数 */
-   int32_t  base_pos;          /* Op enabled 瞬间的实际位置，作轨迹起点 */
-   int32_t  final_target;      /* base_pos + TARGET_COUNTS */
+   int32_t  base_pos;          /* Op enabled 瞬间的实际位置，作轨迹起点（锁死后不再更新） */
+   int32_t  final_target;      /* base_pos + TARGET_COUNTS（锁死末端，故障复位也不重新规划） */
+   int32_t  last_tgt;          /* 上一周期实际写出去的 607A，用于变化率钳位 */
+   int      last_tgt_inited;   /* 0=last_tgt 还没用 pos 对齐过 */
    uint16_t prev_sw;           /* 仅供 [CHG] 行打印用 */
    uint16_t prev_err;
 } axis_state_t;
@@ -92,10 +96,14 @@ static int                  wkc = 0;
 static int                  cycle = 0;
 static int                  motion_axis_count = 0;
 static uint16               motion_slaves[MAX_MOTION_AXES];
-static int                  csp_supported[MAX_MOTION_AXES]; // TODO 可以删掉验证csp的相关代码了
 static axis_state_t         g_axes[MAX_MOTION_AXES];
 static volatile int         run_axes = 0;
 static int                  sync_hold_rt = 0;
+
+/* 全局轨迹时钟暂停：任一轴离开 Op enabled 时整组冻结，恢复时累加暂停的周期数。
+ * 多轴情况下避免某一轴故障 50ms 让其它轴继续走、末端笛卡尔轨迹断点。 */
+static int                  g_pause_cycles = 0;
+static int                  g_pause_start  = -1;
 
 /* 单轴 CSP 周期处理：推进 CiA402 状态机并更新 PDO 输出。 */
 static void axis_step(axis_state_t *axis, int sync_trigger);
@@ -184,21 +192,6 @@ static void write_u16_to_pdo(uint8_t *p, uint16_t v)
    p[1] = (uint8_t)((v >> 8) & 0xFF);
 }
 
-/* 读取驱动 6502h Supported drive modes，用于判断是否支持 CSP。 */
-static int read_supported_drive_modes(uint16 slave, uint32_t *modes)
-{
-   int size = sizeof(*modes);
-   *modes = 0;
-   int wk = ecx_SDOread(&ctx, slave, 0x6502, 0x00, FALSE, &size, modes, EC_TIMEOUTRXM);
-   if (wk <= 0 || size <= 0)
-   {
-      printf("[CHECK] slave%d 读取 6502h 失败，wk=%d size=%d\n", slave, wk, size);
-      return 0;
-   }
-   printf("[CHECK] slave%d 6502h Supported drive modes=0x%08X\n", slave, *modes);
-   return 1;
-}
-
 static int find_motion_axis(uint16 slave)
 {
    for (int a = 0; a < motion_axis_count; a++)
@@ -210,7 +203,6 @@ static void discover_motion_axes(void)
 {
    motion_axis_count = 0;
    memset(motion_slaves, 0, sizeof(motion_slaves));
-   memset(csp_supported, 0, sizeof(csp_supported));
 
    for (int s = MOTION_SLAVE_FIRST; s <= ctx.slavecount && motion_axis_count < MAX_MOTION_AXES; s++)
    {
@@ -223,7 +215,6 @@ static void discover_motion_axes(void)
       }
 
       motion_slaves[motion_axis_count] = (uint16)s;
-      csp_supported[motion_axis_count] = 1;
       printf("[DISCOVER] axis%d -> slave%d %s\n", motion_axis_count, s, sl->name);
       motion_axis_count++;
    }
@@ -261,7 +252,7 @@ static int my_po2so_config(ecx_contextt *unused, uint16 slave)
 {
    (void)unused;
    uint32 rx[] = { 0x60400010, 0x607A0020, 0x60B10020, 0x60B20010, 0x60600008 };
-   uint32 tx[] = { 0x60410010, 0x60640020, 0x606C0020, 0x60620020, 0x60F40020, 0x603F0010, 0x60610008 };
+   uint32 tx[] = { 0x60410010, 0x60640020, 0x606C0020, 0x60770010, 0x60F40020, 0x603F0010, 0x60610008 };
    int axis = find_motion_axis(slave);
 
    if (axis < 0)
@@ -317,23 +308,45 @@ OSAL_THREAD_FUNC_RT ecatthread(void)
 
       if (run_axes)
       {
+         /* === 全局轨迹时钟暂停判定 ===
+          * 任一轴 SW != Operation enabled (0x0027) 视为暂停：所有轴 step 同步冻结，
+          * 恢复后把这段时长累加到 g_pause_cycles，让 axis_step 里
+          *   step = cycle - sync_cycle - g_pause_cycles
+          * 整体往后推迟相同时长，避免单轴故障导致末端笛卡尔轨迹断点。 */
+         int all_op = 1;
+         for (int a = 0; a < motion_axis_count; a++)
+         {
+            uint8_t *in_ = ctx.slavelist[motion_slaves[a]].inputs;
+            if (!in_) { all_op = 0; break; }
+            uint16_t s_sw = (uint16_t)in_[TX_SW] | ((uint16_t)in_[TX_SW + 1] << 8);
+            if ((s_sw & 0x006F) != 0x0027) { all_op = 0; break; }
+         }
+         if (!all_op)
+         {
+            if (g_pause_start < 0) g_pause_start = cycle;
+         }
+         else if (g_pause_start >= 0)
+         {
+            g_pause_cycles += (cycle - g_pause_start);
+            printf("[PAUSE] cycle=%d 累计暂停 %d 周期\n", cycle, g_pause_cycles);
+            g_pause_start = -1;
+         }
+
          /* sync_trigger：所有轴都 Op enabled 后隔 5 个周期再启动 CSP 插补，
           * 让 CW=0x000F 在驱动那侧稳定生效后再下发新目标。 */
-         // TODO 删除CSP模式验证
          int all_enabled = 1;
          for (int a = 0; a < motion_axis_count; a++)
-            if (csp_supported[a] && !g_axes[a].enabled_logged) { all_enabled = 0; break; }
+            if (!g_axes[a].enabled_logged) { all_enabled = 0; break; }
 
          int sync_trigger = 0;
-         // TODO 5个周期是否足够稳定
-         if (all_enabled)
+         if (all_enabled && all_op)
          {
             if (sync_hold_rt < 5)        sync_hold_rt++;
             else if (sync_hold_rt == 5)  { sync_trigger = 1; sync_hold_rt++; }
          }
 
          for (int a = 0; a < motion_axis_count; a++)
-            if (csp_supported[a]) axis_step(&g_axes[a], sync_trigger); // 调用插值算法
+            axis_step(&g_axes[a], sync_trigger); // 调用插值算法
       }
 
       ecx_send_processdata(&ctx);
@@ -371,19 +384,33 @@ static void axis_step(axis_state_t *axis, int sync_trigger)
 
    uint16_t sw        = (uint16_t)in[TX_SW] | ((uint16_t)in[TX_SW + 1] << 8);
    int32_t  pos       = read_i32_from_pdo(in + TX_POS);
+   int32_t  vel       = read_i32_from_pdo(in + TX_VEL);
+   int16_t  torq      = (int16_t)((uint16_t)in[TX_TORQ] | ((uint16_t)in[TX_TORQ + 1] << 8));
    uint16_t er        = (uint16_t)in[TX_ERR] | ((uint16_t)in[TX_ERR + 1] << 8);
    int8_t   mode_disp = (int8_t)in[TX_MODEDISP];
 
-   uint16_t cw  = 0;
-   int32_t  tgt = pos;       /* 默认令目标跟随实际：除非进入 CSP 插补，否则不动 */
+   /* 第一次调用：把 last_tgt 与当前 pos 对齐，避免后续变化率钳位首周期误伤 */
+   if (!axis->last_tgt_inited)
+   {
+      axis->last_tgt        = pos;
+      axis->last_tgt_inited = 1;
+   }
 
-   /* CiA402 状态机推进 */
-   // TODO 状态机不要放到这个循环里面
+   uint16_t cw  = 0;
+   /* 关键：默认保持上一周期命令值，不要默认 = pos。
+    * 旧实现 tgt=pos 会在 Fault→Op enabled 切换的那 1 个周期出现命令阶跃
+    * (last cycle Fault: tgt≈pos_drift；this cycle 立刻 base_pos+delta)，
+    * 编码器复位后 pos 跳几千 counts，命令也跟着跳，电机以最大速度冲。
+    * 现在把 tgt 默认为 last_tgt，配合下面的变化率钳位形成双重保护。 */
+   int32_t  tgt = axis->last_tgt;
+
+   /* CiA402 状态机推进（保留故障自动复位语义；base_pos/final_target 锁死） */
    if (sw & 0x0008) // 状态字的BIT3=1说明报错了
    {
       /* Fault：10 个周期 CW=0，随后 1 个周期把控制字的BIT7置1,FAULT RESET */
       if (axis->fault_reset_cnt < 10) { cw = 0x0000; axis->fault_reset_cnt++; }
       else                            { cw = 0x0080; axis->fault_reset_cnt = 0; }
+      /* 故障期间 tgt 保持 last_tgt：编码器跳变也不污染命令值 */
    }
    else if ((sw & 0x004F) == 0x0040) cw = 0x0006;   /* Switch on disabled  -> Shutdown */
    else if ((sw & 0x006F) == 0x0021) cw = 0x0007;   /* Ready to switch on  -> Switch on */
@@ -394,17 +421,20 @@ static void axis_step(axis_state_t *axis, int sync_trigger)
 
       if (!axis->enabled_logged)
       {
+         /* 仅第一次进 Op enabled 锁定 base_pos / final_target；
+          * 故障复位再回到此分支不会重写，符合"锁死末端"原则。 */
          axis->enabled_logged = 1;
          axis->base_pos       = pos;
          axis->final_target   = pos + TARGET_COUNTS;
+         axis->last_tgt       = pos;
+         tgt                  = pos;
          printf("[AXIS%d] cycle=%d Op Enabled, base=%d → final=%d\n",
                 axis->slave, cycle, axis->base_pos, axis->final_target);
       }
 
       if (!axis->csp_started)
       {
-         /* 进入使能后、sync_trigger 未到前：继续 607A=6064 跟随，
-          * 以免驱动认为“目标 ≠ 实际”。 */
+         /* sync_trigger 未到前：跟随 pos，让驱动看到 follow error = 0 */
          tgt = pos;
          if (sync_trigger)
          {
@@ -417,15 +447,14 @@ static void axis_step(axis_state_t *axis, int sync_trigger)
       }
       else
       {
-         /* smoothstep 插补：p=0→1 时 s=p²(3-2p)，加减速连续 */
-         int     step  = cycle - axis->sync_cycle; // TODO sync_cycle时电机不一定能动吧，要从电机正式能动开始
+         /* smoothstep 插补；step 减 g_pause_cycles 让故障期间冻结轨迹时钟，
+          * 避免复位后 step 飞过 CSP_STEPS 导致 tgt 直接跳到 final_target。 */
+         int     step  = cycle - axis->sync_cycle - g_pause_cycles;
+         if (step < 0) step = 0;
          double  p     = (step >= CSP_STEPS) ? 1.0 : (double)step / (double)CSP_STEPS;
          double  s     = p * p * (3.0 - 2.0 * p); // S是对P的平滑
-         int64_t delta = (int64_t)((double)TARGET_COUNTS * s); // 表示当前周期相对起点应该走到哪里
+         int64_t delta = (int64_t)((double)TARGET_COUNTS * s);
          tgt = axis->base_pos + (int32_t)delta;
-         // 防御性限幅：限制 tgt 超过实际位置 pos 太多
-         if (tgt > pos + MAX_TARGET_LEAD_COUNTS) tgt = pos + MAX_TARGET_LEAD_COUNTS;
-         if (tgt < pos - MAX_TARGET_LEAD_COUNTS) tgt = pos - MAX_TARGET_LEAD_COUNTS;
 
          int err = pos - axis->final_target;
          if (step > CSP_STEPS && !axis->reached_logged &&
@@ -442,23 +471,33 @@ static void axis_step(axis_state_t *axis, int sync_trigger)
       cw = 0x0006;
    }
 
+   /* === 命令变化率钳位：|tgt - last_tgt| ≤ MAX_TARGET_LEAD_COUNTS ===
+    * 替代旧的 |tgt - pos| 钳位。后者在 pos 不动时持续把 tgt 推到 pos±N，
+    * 一旦驱动恢复响应就以 N counts/cycle 的速度狂追；本质上是把 lead 转化成速度命令。
+    * 现在钳位的是相邻两周期命令位移：无论 pos 怎么跳，CSP 命令本身始终平滑，
+    * 在 1ms 周期里最多 MAX_TARGET_LEAD_COUNTS counts，对应可控的最大速度。 */
+   if (tgt > axis->last_tgt + MAX_TARGET_LEAD_COUNTS)
+      tgt = axis->last_tgt + MAX_TARGET_LEAD_COUNTS;
+   if (tgt < axis->last_tgt - MAX_TARGET_LEAD_COUNTS)
+      tgt = axis->last_tgt - MAX_TARGET_LEAD_COUNTS;
+
    /* 诊断打印 */
    if (sw != axis->prev_sw || er != axis->prev_err)
    {
       // 运行过程中的一些主要变化
       printf("[CHG][AXIS%d] cycle=%d SW:0x%04X→0x%04X (%s) Err:0x%04X→0x%04X "
-             "CW=0x%04X ModeDisp=%d pos=%d tgt=%d\n",
+             "CW=0x%04X ModeDisp=%d pos=%d vel=%d torq=%d tgt=%d\n",
              axis->slave, cycle, axis->prev_sw, sw, cia402_state_name(sw),
-             axis->prev_err, er, cw, mode_disp, pos, tgt);
+             axis->prev_err, er, cw, mode_disp, pos, vel, torq, tgt);
       axis->prev_sw  = sw;
       axis->prev_err = er;
    }
    if ((cycle % LOG_DIV) == 0)
    {
       printf("[TICK][AXIS%d] cycle=%d wkc=%d SW=0x%04X (%s) CW=0x%04X ModeDisp=%d "
-             "pos=%d tgt=%d Err=0x%04X\n",
+             "pos=%d vel=%d torq=%d tgt=%d Err=0x%04X\n",
              axis->slave, cycle, wkc, sw, cia402_state_name(sw), cw, mode_disp,
-             pos, tgt, er);
+             pos, vel, torq, tgt, er);
    }
 
    /* 写到本地output缓冲区，ecx_send_processdata 顺序执行，无撕裂 */
@@ -467,19 +506,32 @@ static void axis_step(axis_state_t *axis, int sync_trigger)
    write_i32_to_pdo(out + RX_VELOFF,  0);
    write_i16_to_pdo(out + RX_TORQOFF, 0);
    out[RX_MODE]   = MODE_CSP;
+
+   /* 更新 last_tgt，作为下一周期变化率钳位的基准 */
+   axis->last_tgt = tgt;
 }
 
-/* 启动所有支持 CSP 的轴运动，并等待 RT 线程报告到位或超时。 */
+/* 启动所有轴运动，并等待 RT 线程报告到位或超时。 */
 static void run_motion(void)
 {
    memset(g_axes, 0, sizeof(g_axes));
    for (int a = 0; a < motion_axis_count; a++)
    {
-      g_axes[a].slave = motion_slaves[a];
-      g_axes[a].prev_sw = 0xFFFF;
+      g_axes[a].slave    = motion_slaves[a];
+      g_axes[a].prev_sw  = 0xFFFF;
       g_axes[a].prev_err = 0xFFFF;
+      /* 把 last_tgt 用当前 PDO 的 pos 对齐：bringup 已跑过 500 周期，inputs 必然有效。
+       * 这样 axis_step 第一次进入时不会误以为命令值默认 0，被钳位到 0±MAX_TARGET_LEAD_COUNTS。 */
+      uint8_t *in = ctx.slavelist[motion_slaves[a]].inputs;
+      if (in)
+      {
+         g_axes[a].last_tgt        = read_i32_from_pdo(in + TX_POS);
+         g_axes[a].last_tgt_inited = 1;
+      }
    }
-   sync_hold_rt = 0;
+   sync_hold_rt   = 0;
+   g_pause_cycles = 0;
+   g_pause_start  = -1;
    run_axes = 1; // 从这里开始ecatthread正式调用axis_step，用一个FLAG与另一个线程关联
 
    /* 主线程仅作"等待到位"观察者：所有真正的 PDO 输出都由 RT 线程产生 */
@@ -488,7 +540,6 @@ static void run_motion(void)
       int all_reached = 1;
       for (int a = 0; a < motion_axis_count; a++)
       {
-         if (!csp_supported[a]) continue;
          if (!g_axes[a].reached_logged) all_reached = 0;
       } // 检查是否全部电机都已经到位
       if (all_reached)
@@ -586,11 +637,6 @@ static void ecatbringup(const char *ifname)
    }
 
    printf("[BOOT] 进入 OP，开始 CiA402 状态机推进\n");
-   for (int a = 0; a < motion_axis_count; a++)
-   {
-      uint16 slave = motion_slaves[a];
-      printf("[CHECK] axis%d slave%d 支持 CSP，允许发送运动指令\n", a, slave);
-   }
    run_motion();
    printf("[DONE] 主循环结束\n");
 

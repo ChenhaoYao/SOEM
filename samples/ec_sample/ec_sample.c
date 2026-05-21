@@ -9,7 +9,7 @@
  *   2. ecx_init / config_init     扫描从站
  *   3. PO2SOconfig (PRE-OP)  重建 RxPDO/TxPDO 映射 + 写 vel/acc 参数
  *   4. ecx_config_map_group  生成 IOmap，从站进入 SAFE-OP
- *   5. ecx_configdc          配 DC（PP 模式不启 SYNC0）
+ *   5. ecx_configdc          配 DC + 启用 SYNC0
  *   6. outputs[] 预填 CW=0x06 / Mode=PP
  *   7. RT 线程开始周期性 PDO 收发
  *   8. 主站状态切到 OP
@@ -36,11 +36,12 @@
 #define GEAR_RATIO       100     /* 减速比 */
 #define TARGET_DEG       30      /* 输出端目标角度（°） */
 #define MOVE_DURATION_S  4       /* 期望走完时长（s）→ 决定速度/加速度 */
-#define MOTION_SLAVE_FIRST 4
+#define MOTION_SLAVE_FIRST 1
 #define MAX_MOTION_AXES 1
 #define CYCLE_NS         1000000 /* RT 线程 PDO 周期：1 ms */
 #define LOG_DIV          100      /* 主循环每 N 周期打印一次（≈200ms） */
 #define MAX_CYCLES       20000   /* 主循环上限（≈40s） */
+#define PP_TARGET_PRELOAD_CYCLES 20
 
 /* 由上面派生（不再单独宏） */
 #define TARGET_COUNTS \
@@ -49,17 +50,19 @@
    ((uint32_t)((TARGET_COUNTS < 0) ? -(int64_t)TARGET_COUNTS : (int64_t)TARGET_COUNTS))
 #define PROFILE_VEL  ((uint32_t)((TARGET_COUNTS_ABS / MOVE_DURATION_S) > 0 ? (TARGET_COUNTS_ABS / MOVE_DURATION_S) : 1))
 #define PROFILE_ACC  PROFILE_VEL    /* 1 秒达目标速度 */
-#define TARGET_TOLERANCE_COUNTS 1000
+#define TARGET_TOLERANCE_COUNTS 500
 
 /* RxPDO (0x1600) 7 字节：CW(2) + TargetPos(4) + Mode(1) */
 #define RX_CW         0
 #define RX_TARGET     2
 #define RX_MODE       6
-/* TxPDO (0x1A00) 13 字节：SW(2) + ActualPos(4) + ActualVel(4) + Err(2) + ModeDisp(1) */
+/* TxPDO (0x1A00) 15 字节：SW(2) + ActualPos(4) + ActualVel(4) + ActualTorq(2) + Err(2) + ModeDisp(1) */
 #define TX_SW         0
 #define TX_POS        2
-#define TX_ERR        10
-#define TX_MODEDISP   12
+#define TX_VEL        6
+#define TX_TORQ       10
+#define TX_ERR        12
+#define TX_MODEDISP   14
 
 #define MODE_PP       1
 
@@ -71,6 +74,7 @@ typedef struct
    int     pp_phase;
    int     motion_seen;
    int     fr_low_cnt;
+   int     preload_cnt;
    int32_t base_pos;
    int32_t final_target;
    uint16_t prev_sw;
@@ -89,6 +93,11 @@ static int                  expectedWKC = 0;
 static int                  wkc = 0;
 static int                  cycle = 0;
 static int                  motion_axis_count = 0;
+static axis_state_t         g_axes[MAX_MOTION_AXES];
+static volatile int         run_axes = 0;
+static int                  sync_hold_rt = 0;
+
+static void axis_step(axis_state_t *axis, int sync_trigger, int idx, int loop_i);
 
 /* ==========================================================================
  * 日志：stdout 通过 tee 同时写到 log/ec_sample_YYYYMMDD_HHMMSS.log
@@ -144,10 +153,10 @@ static int my_po2so_config(ecx_contextt *unused, uint16 slave)
 {
    (void)unused;
    uint32 rx[] = { 0x60400010, 0x607A0020, 0x60600008 };
-   uint32 tx[] = { 0x60410010, 0x60640020, 0x606C0020, 0x603F0010, 0x60610008 };
+   uint32 tx[] = { 0x60410010, 0x60640020, 0x606C0020, 0x60770010, 0x603F0010, 0x60610008 };
 
    if (pdo_map_set(slave, 0x1600, rx, 3) <= 0) { printf("[PRE-OP] slave%d RxPDO 映射失败\n", slave); return 0; }
-   if (pdo_map_set(slave, 0x1A00, tx, 5) <= 0) { printf("[PRE-OP] slave%d TxPDO 映射失败\n", slave); return 0; }
+   if (pdo_map_set(slave, 0x1A00, tx, 6) <= 0) { printf("[PRE-OP] slave%d TxPDO 映射失败\n", slave); return 0; }
    if (sm_assign_set(slave, 0x1C12, 0x1600) <= 0) { printf("[PRE-OP] slave%d SM2 分配失败\n", slave); return 0; }
    if (sm_assign_set(slave, 0x1C13, 0x1A00) <= 0) { printf("[PRE-OP] slave%d SM3 分配失败\n", slave); return 0; }
 
@@ -190,6 +199,31 @@ OSAL_THREAD_FUNC_RT ecatthread(void)
          cycle++;
          wkc = ecx_receive_processdata(&ctx, EC_TIMEOUTRET);
          ecx_mbxhandler(&ctx, 0, 4);
+
+         if (run_axes)
+         {
+            int all_ready = 1;
+            int sync_trigger = 0;
+
+            for (int a = 0; a < motion_axis_count; a++)
+               if (!g_axes[a].enabled_logged || g_axes[a].preload_cnt < PP_TARGET_PRELOAD_CYCLES)
+               {
+                  all_ready = 0;
+                  break;
+               }
+
+            if (!all_ready) sync_hold_rt = 0;
+            else if (sync_hold_rt < 5) sync_hold_rt++;
+            else if (sync_hold_rt == 5)
+            {
+               sync_trigger = 1;
+               sync_hold_rt++;
+            }
+
+            for (int a = 0; a < motion_axis_count; a++)
+               axis_step(&g_axes[a], sync_trigger, a, cycle);
+         }
+
          ecx_send_processdata(&ctx);
       }
    }
@@ -220,12 +254,17 @@ static void axis_step(axis_state_t *axis, int sync_trigger, int idx, int loop_i)
                   | ((uint32_t)in[TX_POS + 1] << 8)
                   | ((uint32_t)in[TX_POS + 2] << 16)
                   | ((uint32_t)in[TX_POS + 3] << 24));
+   int32_t  vel = (int32_t)((uint32_t)in[TX_VEL]
+                  | ((uint32_t)in[TX_VEL + 1] << 8)
+                  | ((uint32_t)in[TX_VEL + 2] << 16)
+                  | ((uint32_t)in[TX_VEL + 3] << 24));
+   int16_t  torq = (int16_t)((uint16_t)in[TX_TORQ] | ((uint16_t)in[TX_TORQ + 1] << 8));
    uint16_t er = (uint16_t)in[TX_ERR] | ((uint16_t)in[TX_ERR + 1] << 8);
    int8_t   mode_disp = (int8_t)in[TX_MODEDISP];
    uint16_t cw = 0;
    int32_t  tgt = pos;
 
-   if (sw & 0x0008)
+   if (sw & 0x0008) // 自动处理fault
    {
       if (axis->fr_low_cnt < 10) { cw = 0x0000; axis->fr_low_cnt++; }
       else                       { cw = 0x0080; axis->fr_low_cnt = 0; }
@@ -252,12 +291,16 @@ static void axis_step(axis_state_t *axis, int sync_trigger, int idx, int loop_i)
       if (axis->pp_phase == 0)
       {
          cw = 0x000F;
-         if (sync_trigger)
+         if (axis->preload_cnt < PP_TARGET_PRELOAD_CYCLES)
+         {
+            axis->preload_cnt++;
+         }
+         else if (sync_trigger)
          {
             cw = 0x003F;
             axis->pp_phase = 1;
-            printf("[AXIS%d] cycle=%d 同步触发 PP 定位 → %d counts (%d°)\n",
-                   axis->slave, cycle, tgt, TARGET_DEG);
+            printf("[AXIS%d] cycle=%d 同步触发 PP 定位 → %d counts (%d°), preload=%dms\n",
+                   axis->slave, cycle, tgt, TARGET_DEG, PP_TARGET_PRELOAD_CYCLES);
          }
       }
       else if (axis->pp_phase == 1)
@@ -308,15 +351,15 @@ static void axis_step(axis_state_t *axis, int sync_trigger, int idx, int loop_i)
 
    if (sw != axis->prev_sw || er != axis->prev_err)
    {
-      printf("[CHG][AXIS%d] cycle=%d SW:0x%04X→0x%04X (%s) Err:0x%04X→0x%04X CW=0x%04X ModeDisp=%d\n",
-             axis->slave, cycle, axis->prev_sw, sw, cia402_state_name(sw), axis->prev_err, er, cw, mode_disp);
+      printf("[CHG][AXIS%d] cycle=%d SW:0x%04X→0x%04X (%s) Err:0x%04X→0x%04X CW=0x%04X ModeDisp=%d pos=%d vel=%d torq=%d\n",
+             axis->slave, cycle, axis->prev_sw, sw, cia402_state_name(sw), axis->prev_err, er, cw, mode_disp, pos, vel, torq);
       axis->prev_sw = sw; axis->prev_err = er;
    }
 
    if ((loop_i % LOG_DIV) == 0)
    {
-      printf("[TICK][AXIS%d] cycle=%d wkc=%d SW=0x%04X (%s) CW=0x%04X ModeDisp=%d pos=%d Err=0x%04X\n",
-             axis->slave, cycle, wkc, sw, cia402_state_name(sw), cw, mode_disp, pos, er);
+      printf("[TICK][AXIS%d] cycle=%d wkc=%d SW=0x%04X (%s) CW=0x%04X ModeDisp=%d pos=%d vel=%d torq=%d Err=0x%04X\n",
+             axis->slave, cycle, wkc, sw, cia402_state_name(sw), cw, mode_disp, pos, vel, torq, er);
    }
 
    out[RX_CW    ] = (uint8_t)(cw  & 0xFF);
@@ -330,43 +373,36 @@ static void axis_step(axis_state_t *axis, int sync_trigger, int idx, int loop_i)
 
 static void run_motion(void)
 {
-   axis_state_t axes[MAX_MOTION_AXES];
-   int sync_hold = 0;
-   memset(axes, 0, sizeof(axes));
+   memset(g_axes, 0, sizeof(g_axes));
    for (int a = 0; a < motion_axis_count; a++)
    {
-      axes[a].slave = MOTION_SLAVE_FIRST + a;
-      axes[a].prev_sw = 0xFFFF;
-      axes[a].prev_err = 0xFFFF;
+      g_axes[a].slave = MOTION_SLAVE_FIRST + a;
+      g_axes[a].prev_sw = 0xFFFF;
+      g_axes[a].prev_err = 0xFFFF;
    }
+   sync_hold_rt = 0;
+   run_axes = 1;
 
    for (int i = 0; i < MAX_CYCLES; i++)
    {
-      int all_enabled = 1;
       int all_reached = 1;
-      int sync_trigger = 0;
 
       for (int a = 0; a < motion_axis_count; a++)
       {
-         if (!axes[a].enabled_logged) all_enabled = 0;
-         if (!axes[a].reached_logged) all_reached = 0;
+         if (!g_axes[a].reached_logged) all_reached = 0;
       }
-
-      if (all_enabled && sync_hold < 5) sync_hold++;
-      else if (all_enabled && sync_hold == 5)
-      {
-         sync_trigger = 1;
-         sync_hold++;
-      }
-
-      for (int a = 0; a < motion_axis_count; a++)
-         axis_step(&axes[a], sync_trigger, a, i);
 
       /* 到位后再多跑 1 秒就退出 */
-      if (all_reached && i % 500 == 0) break;
+      if (all_reached)
+      {
+         osal_usleep(1000000);
+         break;
+      }
 
-      osal_usleep(2000);   /* 主循环节奏 4ms（PDO 仍按 RT 线程的 1ms 跑） */
+      osal_usleep(1000);
    }
+
+   run_axes = 0;
 }
 
 static void ecatbringup(const char *ifname)
@@ -396,11 +432,12 @@ static void ecatbringup(const char *ifname)
 
    mappingdone = 1;
    ecx_configdc(&ctx);
-   // TODO 07A0原因还不确定
-   /* PP 模式：明确禁用 SYNC0（避免国产伺服锁 DC 同步并触发 0x07A0） */
    for (int s = 1; s <= ctx.slavecount; s++)
       if (ctx.slavelist[s].hasdc)
-         ecx_dcsync0(&ctx, s, FALSE, 0, 0);
+      {
+         ecx_dcsync0(&ctx, s, TRUE, CYCLE_NS, 0);
+         printf("[BOOT] slave%d DC Sync0 enabled, period=%dns\n", s, CYCLE_NS);
+      }
 
    /* 把 CoE 从站接入循环邮箱处理（SDO 仍可使用） */
    for (int s = 1; s <= ctx.slavecount; s++)
